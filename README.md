@@ -7,17 +7,6 @@ played with no network once they are.
 You are who your wallet says you are. Use the one on your phone by scanning a code, or make one on the
 headset and send it unlock tokens.
 
-## What has never happened yet
-
-**None of this has been compiled, tested or worn.** It was written on a machine where nothing may be
-built or run and no network may be used. So:
-
-- The first CI run is the first compile. Expect errors, most likely in `app/…/scene/`, where the Spatial
-  SDK is called.
-- A few SDK names could not be confirmed from the samples. They are looked up while the app runs, in one
-  file, `scene/SdkByName.kt`, and each says in the log what it found.
-- Sizes, distances, timings and light levels are starting values. They are in `Tuning.kt`, `scene/Pane.kt` and,
-  for the halls themselves, `Hall` in `core-viewing`.
 
 [docs/06-DEVICE-TESTS.md](docs/06-DEVICE-TESTS.md) is the way through the first session with a headset.
 
