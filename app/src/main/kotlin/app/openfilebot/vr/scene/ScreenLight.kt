@@ -28,6 +28,7 @@ class ScreenLight {
     private val stamp = Bitmap.createBitmap(STAMP_WIDTH, STAMP_HEIGHT, Bitmap.Config.ARGB_8888)
     private var busy = false
     private var refusals = 0
+    private var zeroReads = 0
 
     /** Main thread only, like everything here that is not the copy itself. */
     var zones: List<Rgb> = DARK
@@ -45,6 +46,10 @@ class ScreenLight {
                 busy = false
                 if (found != null) {
                     refusals = 0
+                    val empty = found.all { it.r < 0.002f && it.g < 0.002f && it.b < 0.002f }
+                    val lit = zones.any { it.r > 0.02f || it.g > 0.02f || it.b > 0.02f }
+                    if (empty && lit && ++zeroReads < 2) return@post
+                    if (!empty) zeroReads = 0
                     zones = found
                 } else if (++refusals == GIVE_UP_AFTER) {
                     Timber.i("the film's colours cannot be read here; the room keeps a steady glow")
@@ -55,6 +60,7 @@ class ScreenLight {
     }
 
     fun dark() {
+        zeroReads = 0
         zones = if (refused) GLOW else DARK
     }
 

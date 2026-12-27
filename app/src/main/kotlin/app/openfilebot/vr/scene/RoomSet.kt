@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.drawable.BitmapDrawable
 import app.openfilebot.vr.Tuning
 import app.openfilebot.vr.viewing.LightMap
 import app.openfilebot.vr.viewing.MeshPlan
@@ -16,8 +15,12 @@ import app.openfilebot.vr.viewing.SceneKind
 import app.openfilebot.vr.viewing.Stars
 import com.meta.spatial.core.Entity
 import com.meta.spatial.core.Vector3
+import com.meta.spatial.core.Vector4
+import com.meta.spatial.runtime.AddressMode
 import com.meta.spatial.runtime.AlphaMode
+import com.meta.spatial.runtime.Filter
 import com.meta.spatial.runtime.MaterialSidedness
+import com.meta.spatial.runtime.SamplerConfig
 import com.meta.spatial.runtime.SceneMaterial
 import com.meta.spatial.runtime.SceneMesh
 import com.meta.spatial.runtime.SceneObject
@@ -31,9 +34,11 @@ import com.meta.spatial.toolkit.Transform
 import com.meta.spatial.toolkit.Visible
 import timber.log.Timber
 import java.util.concurrent.CompletableFuture
+import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * The rooms as things in the scene. Their shape and their light maps were worked out beforehand
@@ -136,11 +141,20 @@ class RoomSet(private val activity: AppSystemActivity) {
 
     private fun paint(piece: Piece, colour: Rgb) {
         val before = piece.colour
-        // Less than half a step of an 8-bit display cannot be seen, and is not worth telling the GPU.
-        if (before != null && before.distance(colour) < 0.002f) return
+        // Compare in display-gamma (~sqrt) space so dark linear fades stay smooth without redundant uniform updates.
+        if (before != null && colour != before && perceptualStep(before, colour) < 0.0012f && colour != Rgb.BLACK) return
+        if (before == colour) return
         piece.colour = colour
-        piece.material.setAlbedoColor(Color.valueOf(colour.r, colour.g, colour.b, 1f))
+        // Note: SceneMaterial.setAlbedoColor() replaces the "albedo" texture with a 1x1 sRGB texture;
+        // setAttribute("albedoFactor", ...) updates the 32-bit float multiplier while keeping the LightMap texture.
+        piece.material.setAttribute(ALBEDO_FACTOR, Vector4(colour.r, colour.g, colour.b, 1f))
     }
+
+    private fun perceptualStep(a: Rgb, b: Rgb): Float = maxOf(
+        abs(sqrt(a.r.coerceAtLeast(0f)) - sqrt(b.r.coerceAtLeast(0f))),
+        abs(sqrt(a.g.coerceAtLeast(0f)) - sqrt(b.g.coerceAtLeast(0f))),
+        abs(sqrt(a.b.coerceAtLeast(0f)) - sqrt(b.b.coerceAtLeast(0f))),
+    )
 
     private fun piece(patch: Patch): Piece {
         val material = material(textureOf(patch.map))
@@ -151,7 +165,7 @@ class RoomSet(private val activity: AppSystemActivity) {
         SceneMaterial(texture, AlphaMode.OPAQUE, SceneMaterial.UNLIT_SHADER).apply {
             setUnlit(true)
             setSidedness(MaterialSidedness.DOUBLE_SIDED)
-            setAlbedoColor(Color.valueOf(0f, 0f, 0f, 1f))
+            setAttribute(ALBEDO_FACTOR, Vector4(0f, 0f, 0f, 1f))
         }
 
     private fun entityOf(mesh: SceneMesh, name: String): Entity {
@@ -177,7 +191,7 @@ class RoomSet(private val activity: AppSystemActivity) {
         // Solid cells must stay solid: seats read one spot of a map two cells high.
         val grown = if (map.width < 4 || map.height < 4) grow(pixels, map.width, map.height) else null
         val bitmap = grown ?: Bitmap.createBitmap(pixels, map.width, map.height, Bitmap.Config.ARGB_8888)
-        return SceneTexture(BitmapDrawable(activity.resources, bitmap))
+        return SceneTexture(bitmap, CLAMPED_SAMPLER).also { bitmap.recycle() }
     }
 
     private fun grow(pixels: IntArray, width: Int, height: Int): Bitmap {
@@ -202,7 +216,7 @@ class RoomSet(private val activity: AppSystemActivity) {
             paint.color = Color.rgb(level, level, (level * 1.04f).toInt().coerceAtMost(255))
             canvas.drawCircle(x, y, 0.8f + 1.5f * star.brightness, paint)
         }
-        val material = material(SceneTexture(BitmapDrawable(activity.resources, bitmap)))
+        val material = material(SceneTexture(bitmap, SKY_SAMPLER).also { bitmap.recycle() })
         val patch = Patch("sky", MeshPlan(FloatArray(0), FloatArray(0), FloatArray(0), IntArray(0)), LightMap(1, 1, floatArrayOf(1f)), FloatArray(3), 1f)
         return Piece(patch, entityOf(SceneMesh.skybox(SKY_AWAY, material), "sky"), material)
     }
@@ -216,7 +230,22 @@ class RoomSet(private val activity: AppSystemActivity) {
     }
 
     private companion object {
+        const val ALBEDO_FACTOR = "albedoFactor"
         const val SKY_WIDTH = 2048
         const val SKY_AWAY = 220f
+        val CLAMPED_SAMPLER = SamplerConfig(
+            minFilter = Filter.LINEAR,
+            magFilter = Filter.LINEAR,
+            mipmapMode = Filter.LINEAR,
+            addressModeU = AddressMode.CLAMP_TO_EDGE,
+            addressModeV = AddressMode.CLAMP_TO_EDGE,
+        )
+        val SKY_SAMPLER = SamplerConfig(
+            minFilter = Filter.LINEAR,
+            magFilter = Filter.LINEAR,
+            mipmapMode = Filter.LINEAR,
+            addressModeU = AddressMode.REPEAT,
+            addressModeV = AddressMode.CLAMP_TO_EDGE,
+        )
     }
 }

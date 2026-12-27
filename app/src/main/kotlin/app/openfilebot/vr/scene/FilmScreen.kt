@@ -1,6 +1,5 @@
 package app.openfilebot.vr.scene
 
-import android.graphics.Color
 import android.view.Surface
 import app.openfilebot.vr.R
 import app.openfilebot.vr.Tuning
@@ -190,7 +189,7 @@ class FilmScreen(private val activity: AppSystemActivity) {
                     setUnlit(true)
                     setStereoMode(eyes)
                     setSidedness(MaterialSidedness.DOUBLE_SIDED)
-                    setAlbedoColor(Color.valueOf(0f, 0f, 0f, 1f))
+                    setAttribute("albedoFactor", Vector4(0f, 0f, 0f, 1f))
                 }
                 sheet.paint = paint
                 // It starts black. Whenever the SDK asks for the mesh, the next frame has to light it.
@@ -303,7 +302,7 @@ class FilmScreen(private val activity: AppSystemActivity) {
         if (paint != null) {
             // A mesh can be darkened and no more, so brighter than filmed and contrast are not for fisheye.
             val light = (brightness / 100f).coerceAtMost(1f) * sheet.alpha * veil
-            paint.setAlbedoColor(Color.valueOf(light, light, light, 1f))
+            paint.setAttribute("albedoFactor", Vector4(light, light, light, 1f))
             // Its panel may have a layer too, with the lens's bare circles on it. Nobody is to see that.
             layer?.setColorScaleBias(Vector4(0f), Vector4(0f))
         } else {

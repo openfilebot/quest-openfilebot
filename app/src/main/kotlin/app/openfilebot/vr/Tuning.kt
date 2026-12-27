@@ -64,10 +64,10 @@ object Tuning {
 
     /** Turns a share of screen light into a colour on a wall. */
     const val FILM_GAIN = 2.6f
-    const val LIGHT_SAMPLES_PER_SECOND = 5
+    const val LIGHT_SAMPLES_PER_SECOND = 8
 
-    /** How quickly the room follows the film. Slower than the film, or every cut would flash. */
-    const val LIGHT_FOLLOW = 180f
+    /** How quickly each smoothing stage of the room follows the film. */
+    const val LIGHT_FOLLOW = 220f
 
     // ── Hands ───────────────────────────────────────────────────────────────────────────────
     /** A drag moves the picture this much further than the hand. */

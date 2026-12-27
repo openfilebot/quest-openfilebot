@@ -121,6 +121,7 @@ class Theater(
     private var dimStep = -1
     private var dim = 0f
     private var house = 0f
+    private var stagedZones = List(RoomLight.ZONES) { Rgb.BLACK }
     private var zones = List(RoomLight.ZONES) { Rgb.BLACK }
     private var controllersShown: Boolean? = null
     private var soundPlaced: Pair<Int, WatchSession.Sound>? = null
@@ -537,9 +538,13 @@ class Theater(
             screenLight.dark()
         }
         val share = 1f - exp(-delta / Tuning.LIGHT_FOLLOW)
-        zones = zones.mapIndexed { i, zone -> zone.towards(screenLight.zones[i], share) }
+        stagedZones = stagedZones.mapIndexed { i, zone -> smoothZone(zone, screenLight.zones[i], share) }
+        zones = zones.mapIndexed { i, zone -> smoothZone(zone, stagedZones[i], share) }
         if (inHall) rooms.light(zones, prefs.screenLight / 100f, house, veil)
     }
+
+    private fun smoothZone(from: Rgb, to: Rgb, share: Float): Rgb =
+        if (from.distance(to) < 1e-5f) to else from.towards(to, share)
 
     private fun towards(from: Float, to: Float, step: Float): Float =
         if (abs(to - from) <= step) to else if (to > from) from + step else from - step

@@ -317,8 +317,8 @@ object Rooms {
             quads += quad(Vec3(x0 + inset, shoulder, z), Vec3(x1 - x0 - 2 * inset, 0f, 0f), Vec3(0f, crown - shoulder, 0f), Vec3(0f, 0f, -1f), 0.5f, BACK_V)
             // The upper edge, tipped towards the screen so it catches the light.
             quads += quad(Vec3(x0 + inset, crown, z), Vec3(x1 - x0 - 2 * inset, 0f, 0f), Vec3(0f, 0.02f, 0.13f), Vec3.UP, 0.5f, EDGE_V)
-            quads += quad(Vec3(x0, shoulder, z - 0.001f), Vec3(inset, 0f, 0f), Vec3(0f, 0.018f, 0f), Vec3.UP, 0.5f, EDGE_V)
-            quads += quad(Vec3(x1 - inset, shoulder, z - 0.001f), Vec3(inset, 0f, 0f), Vec3(0f, 0.018f, 0f), Vec3.UP, 0.5f, EDGE_V)
+            quads += quad(Vec3(x0, shoulder, z), Vec3(inset, 0f, 0f), Vec3(0f, 0.018f, 0.11f), Vec3.UP, 0.5f, EDGE_V)
+            quads += quad(Vec3(x1 - inset, shoulder, z), Vec3(inset, 0f, 0f), Vec3(0f, 0.018f, 0.11f), Vec3.UP, 0.5f, EDGE_V)
         }
         val zones = RoomLight.fromScreen(Vec3(0f, ground + 0.97f, z), Vec3(0f, 0.8f, 0.6f), screen)
         return Patch(
@@ -388,10 +388,11 @@ object Rooms {
         return if (edge < 0.05f) 0.35f + edge * 9f else 1f - 0.12f * (0.5f - edge)
     }
 
-    /** Fabric-covered panels: a shadow every so often. */
+    /** Fabric-covered panels: a soft shadow at each seam, wide enough not to alias across lightmap cells. */
     private fun pleat(x: Float): Float {
         val f = x / 1.15f - floor(x / 1.15f)
-        return if (f < 0.045f) 0.4f else 0.86f + 0.14f * f
+        val edge = min(f, 1f - f)
+        return if (edge < 0.12f) 0.52f + edge * 3.5f else 0.94f + 0.06f * f
     }
 
     // ── Meshes ──────────────────────────────────────────────────────────────────────────────
