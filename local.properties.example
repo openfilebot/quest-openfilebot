@@ -1,0 +1,28 @@
+# OpenFileBot VR: local configuration
+#
+# Copy to `local.properties` (git-ignored) and fill in. Every key is optional: with none set the app
+# builds and runs, and each part says "not configured" instead of failing like a network error.
+# CI writes the same keys from repository secrets and variables.
+
+#sdk.dir=/path/to/Android/sdk
+
+# WalletConnect project id, from https://dashboard.reown.com.
+# Without it "Use my phone's wallet" cannot work. The wallet made on the headset does not need it.
+wallet.projectId=
+# The page a wallet shows as this app's home. Blank uses a reserved name that belongs to nobody.
+wallet.appUrl=
+
+# Haven-AOL canister (Internet Computer): hands out unlock keys.
+haven.aol.canisterId=
+haven.aol.icHost=https://ic0.app
+
+# Arkiv JSON-RPC: the index of uploads. Blank uses the Rabdi testnet.
+arkiv.endpointUrl=
+arkiv.apiKey=
+
+# EVM RPCs for balance reads (memberships, and watching for deposited tokens). Blank uses public ones.
+evm.rpc.ethereum=
+evm.rpc.base=
+evm.rpc.arbitrum=
+evm.rpc.optimism=
+evm.rpc.sepolia=

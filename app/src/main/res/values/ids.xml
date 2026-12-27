@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="pane_channels" type="id" />
+    <item name="pane_wall" type="id" />
+    <item name="pane_yours" type="id" />
+    <item name="pane_dock" type="id" />
+    <item name="pane_card" type="id" />
+    <item name="pane_marquee" type="id" />
+    <item name="pane_bar" type="id" />
+    <item name="pane_menu" type="id" />
+    <item name="pane_line_up" type="id" />
+    <item name="pane_readout" type="id" />
+    <item name="pane_captions" type="id" />
+    <item name="pane_lens" type="id" />
+</resources>

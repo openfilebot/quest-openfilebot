@@ -1,0 +1,183 @@
+name: android
+
+# The only place this project is compiled. Nothing is built or run on a developer's machine, so this
+# workflow is the compiler and the test runner, and its first run is the first time any of the code
+# written for this app meets either (README, "What has never happened yet").
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # foc-cache 0.11.0 is not on Maven Central yet, so it is published to mavenLocal from its own
+      # repository first, exactly as googlebook-openfilebot does.
+      - name: Checkout foc-local-first-android (foc-cache)
+        uses: actions/checkout@v4
+        with:
+          repository: openfilebot/foc-local-first-android
+          path: _deps/foc-local-first-android
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      # Every key is optional. With none set the app still builds, and each part says "not configured"
+      # when it runs. The WalletConnect project id is a secret and is never written into the repository.
+      - name: Write local.properties
+        env:
+          WALLET_PROJECT_ID: ${{ secrets.WALLET_PROJECT_ID }}
+          WALLET_APP_URL: ${{ vars.WALLET_APP_URL }}
+          HAVEN_AOL_CANISTER_ID: ${{ vars.HAVEN_AOL_CANISTER_ID }}
+          ARKIV_API_KEY: ${{ secrets.ARKIV_API_KEY }}
+        run: |
+          {
+            echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+            echo "wallet.projectId=${WALLET_PROJECT_ID}"
+            echo "wallet.appUrl=${WALLET_APP_URL}"
+            echo "haven.aol.canisterId=${HAVEN_AOL_CANISTER_ID:-3gzy3-kaaaa-aaaan-q6y6q-cai}"
+            echo "haven.aol.icHost=https://ic0.app"
+            echo "arkiv.endpointUrl=https://rpc.rabdi.db-chain.testnet.arkiv.network"
+            echo "arkiv.apiKey=${ARKIV_API_KEY}"
+          } > local.properties
+          # Shown without the secrets, so a misconfigured build can be read from the log.
+          sed -E 's/^(wallet\.projectId|arkiv\.apiKey)=.+$/\1=<set>/' local.properties
+          if [ -z "${WALLET_PROJECT_ID}" ]; then
+            echo "::warning::WALLET_PROJECT_ID is not set. Signing in with a phone will not work in this build. Making a wallet on the headset still will."
+          fi
+
+      - name: Install the Android platform and NDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core-haven-aol/src/main/rust/haven_vetkeys
+
+      # The key-unwrapping code runs on the host first: if this fails, nothing locked can open.
+      - name: VetKeys host tests
+        working-directory: core-haven-aol/src/main/rust/haven_vetkeys
+        run: cargo test
+
+      - name: Build vetkeys native library
+        run: bash tools/build-vetkeys-android.sh
+
+      - name: Test and publish foc-cache to mavenLocal
+        working-directory: _deps/foc-local-first-android
+        run: |
+          chmod +x gradlew
+          echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
+          echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
+          ./gradlew :foc-cache:testDebugUnitTest :foc-cache:publishToMavenLocal --no-daemon --console=plain
+          ls -R ~/.m2/repository/io/github/haven-hvn/foc-cache
+
+      # The parts with no headset in them first, and on their own: they are quick, and a mistake there
+      # is a mistake in the logic, not in how an SDK was called.
+      - name: Unit tests, own modules
+        run: |
+          set -o pipefail
+          ./gradlew :core-viewing:testDebugUnitTest :core-handoff:testDebugUnitTest --continue --stacktrace --console=plain 2>&1 | tee own-tests.log
+
+      - name: Unit tests, everything
+        if: always()
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --continue --stacktrace --console=plain 2>&1 | tee unit-tests.log
+
+      # Kotlin's CompilationErrorException carries no detail; the real diagnostics are the
+      # "e: file://..." lines earlier in the log. Surface them and keep the full log.
+      - name: Show compiler diagnostics
+        if: failure()
+        run: |
+          echo "=== Kotlin diagnostics ==="
+          cat own-tests.log unit-tests.log 2>/dev/null | grep -E '^(e|w): ' | sort -u | head -n 400 || true
+          echo "=== failed tasks ==="
+          cat own-tests.log unit-tests.log 2>/dev/null | grep -E 'Execution failed for task|FAILED' | sort -u | head -n 100 || true
+
+      - name: Upload the Gradle logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-logs
+          path: "*-tests.log"
+          if-no-files-found: ignore
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: "**/build/reports/tests/"
+          if-no-files-found: ignore
+
+      - name: Build the debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openfilebot-vr-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      # Only for a tag, and only when a key is there to sign with.
+      - name: Build the signed release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "${KEYSTORE_BASE64}" ]; then
+            echo "::warning::No release key is configured, so this tag has no release APK."
+            exit 0
+          fi
+          umask 077
+          echo "${KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.keystore"
+          RELEASE_KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore" ./gradlew :app:assembleRelease --stacktrace
+          rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Upload the release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: openfilebot-vr-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: ignore
