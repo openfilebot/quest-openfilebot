@@ -36,10 +36,12 @@ jobs:
           repository: openfilebot/foc-local-first-android
           path: _deps/foc-local-first-android
 
-      - name: Set up JDK 17
+      # JDK 21: org.web3j:crypto:4.14.0 ships Java-21 bytecode (class v65); unit tests
+      # load it during JUnit discovery, which fails on a Java-17 test JVM.
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: "17"
+          java-version: "21"
           distribution: temurin
           cache: gradle
 
