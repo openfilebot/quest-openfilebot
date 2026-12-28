@@ -74,7 +74,10 @@ private fun General(prefs: ViewingPrefs) {
     val app = LocalApp.current
     val refresh by app.parts.refresh().state.collectAsState()
     SwitchLine("See my room", prefs.roomVisible, { on -> app.commands.change { it.copy(roomVisible = on) } }, detail = "At home, and around the picture in Void")
-    Slide("Dim my room", prefs.roomDim / 100f, { v -> app.commands.change { it.copy(roomDim = (v * 100).toInt()) } }, shown = "${prefs.roomDim}%", enabled = prefs.roomVisible)
+    Slide("Dim my room", prefs.roomDim / 100f, { v -> app.commands.change { it.copy(roomDim = (v * 100).toInt()) } }, shown = "${prefs.roomDim}%", enabled = prefs.roomVisible && app.state.roomTracked)
+    if (!app.state.roomTracked) {
+        Note("Headset tracking is off, so your room stays hidden and the controller steers in the dark. Hold B or Y any time to line the pointer up.", Modifier.padding(14.dp))
+    }
     SwitchLine("Sounds when you press", prefs.clickSounds, { on -> app.commands.change { it.copy(clickSounds = on) } })
     Line("Refresh now", { app.commands.refreshNow() }, detail = formatAge(refresh.lastRefreshedAtMillis, System.currentTimeMillis())?.let { "Last time: ${it.replaceFirstChar(Char::lowercase)}" }, icon = Icons.Refresh)
     refresh.note?.let { Note(it, Modifier.padding(14.dp)) }
@@ -255,7 +258,7 @@ internal fun GuidePage() {
                 Move(Icons.Forward, "Stick left and right", "Skips. Hold it to run")
                 Move(Icons.Scene, "Stick up and down", "Makes the picture bigger or smaller. With the grip: volume")
                 Move(Icons.Glasses, "Hold the trigger and move", "Takes the picture somewhere else")
-                Move(Icons.Recentre, "Hold B or Y", "Makes wherever you are looking the front, even the ceiling. So does holding the Meta button")
+                Move(Icons.Recentre, "Hold B or Y", "Makes wherever you are looking the front, even the ceiling, and lines up the pointer. So does holding the Meta button")
             }
         }
         WordButton("Got it", { app.commands.guideRead() }, weight = Weight.MAIN)

@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.MotionEvent
 import app.openfilebot.vr.handoff.HandoffServer
 import app.openfilebot.vr.model.Account
 import app.openfilebot.vr.model.Commands
@@ -138,6 +140,16 @@ class TheaterActivity : AppSystemActivity() {
     override fun onRecenter(isUserInitiated: Boolean) {
         super.onRecenter(isUserInitiated)
         app.commands.recentre()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        theater?.onKeyEvent(event)
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        theater?.onMotionEvent(event)
+        return super.dispatchGenericMotionEvent(event)
     }
 
     // ── A wallet handing control back ───────────────────────────────────────────────────────

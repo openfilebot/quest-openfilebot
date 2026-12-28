@@ -1,9 +1,11 @@
 package app.openfilebot.vr.scene
 
+import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import app.openfilebot.vr.R
 import app.openfilebot.vr.Tuning
+import app.openfilebot.vr.viewing.PanelSurfaceSpec
 import app.openfilebot.vr.viewing.Placement
 import com.meta.spatial.animation.PanelQuadCylinderAnimation
 import com.meta.spatial.animation.PanelQuadCylinderAnimationType
@@ -25,6 +27,7 @@ import com.meta.spatial.toolkit.Transform
 import com.meta.spatial.toolkit.UIPanelSettings
 import com.meta.spatial.toolkit.Visible
 import timber.log.Timber
+import kotlin.math.roundToInt
 
 /**
  * Owns the surfaces: makes them once, puts them where they belong, and fades them in and out.
@@ -39,17 +42,21 @@ class PaneRig(private val systems: () -> SystemManager) {
         var wanted = 0f
         var visible = false
         var bent = false
+        var bendTried = false
         var applied = -1f
         var placement: Placement? = null
         var scale = 1f
     }
 
     private val slots = LinkedHashMap<Pane, Slot>()
+    private val views = HashMap<Pane, ComposeView>()
 
     fun registrations(content: @Composable (Pane) -> Unit): List<PanelRegistration> = Pane.entries.map { pane ->
         ComposeViewPanelRegistration(
             pane.panelId,
-            composeViewCreator = { _, context -> ComposeView(context).apply { setContent { content(pane) } } },
+            composeViewCreator = { _, context ->
+                ComposeView(context).apply { setContent { content(pane) } }.also { views[pane] = it }
+            },
             settingsCreator = {
                 UIPanelSettings(
                     shape = QuadShapeOptions(width = pane.size.width, height = pane.size.height),
@@ -79,6 +86,40 @@ class PaneRig(private val systems: () -> SystemManager) {
     }
 
     fun isShown(pane: Pane): Boolean = slots[pane]?.visible == true
+
+    /** Every surface currently on show that accepts presses, for dark-room / 3DoF ray testing. */
+    fun pressableSurfaces(): List<PanelSurfaceSpec<Pane>> =
+        slots.keys.filter(::takesPresses).mapNotNull(::surfaceOf)
+
+    fun surfaceOf(pane: Pane): PanelSurfaceSpec<Pane>? {
+        val slot = slots[pane] ?: return null
+        val placement = slot.placement ?: return null
+        return PanelSurfaceSpec(
+            id = pane,
+            placement = placement,
+            size = pane.size * slot.scale,
+            bent = slot.bent,
+            radius = if (slot.bent) pane.distance * slot.scale else 0f,
+        )
+    }
+
+    fun pixelSizeOf(pane: Pane): Pair<Int, Int> {
+        val view = views[pane]
+        if (view != null && view.width > 0 && view.height > 0) return view.width to view.height
+        val w = (pane.size.width * pane.dpPerMeter).roundToInt().coerceAtLeast(1)
+        val h = (pane.size.height * pane.dpPerMeter).roundToInt().coerceAtLeast(1)
+        return w to h
+    }
+
+    /** Delivers a synthetic hover, touch or scroll event to [pane]. */
+    fun dispatch(pane: Pane, event: MotionEvent, isGeneric: Boolean): Boolean {
+        val slot = slots[pane] ?: return false
+        if (SdkByName.dispatchToPanelDisplay(sceneObject(slot.entity), event, isGeneric)) return true
+        val root = views[pane]?.rootView ?: return false
+        return runCatching {
+            if (isGeneric) root.dispatchGenericMotionEvent(event) else root.dispatchTouchEvent(event)
+        }.getOrDefault(false)
+    }
 
     /** Says how visible [pane] should be, from now on: 0 gone, 1 there, in between held back. */
     fun want(pane: Pane, alpha: Float) {
@@ -118,7 +159,7 @@ class PaneRig(private val systems: () -> SystemManager) {
                 slot.applied = -1f
             }
             if (!shown) continue
-            if (pane.bent && !slot.bent) bend(pane, slot)
+            if (pane.bent && !slot.bendTried) bend(pane, slot)
             val alpha = slot.alpha * veil
             if (alpha != slot.applied && tint(slot.entity, 1f, alpha)) slot.applied = alpha
         }
@@ -131,7 +172,7 @@ class PaneRig(private val systems: () -> SystemManager) {
      */
     private fun bend(pane: Pane, slot: Slot) {
         if (sceneObject(slot.entity) == null) return
-        slot.bent = true
+        slot.bendTried = true
         runCatching {
             slot.entity.setComponent(
                 PanelQuadCylinderAnimation(
@@ -141,6 +182,7 @@ class PaneRig(private val systems: () -> SystemManager) {
                     durationInMs = 1L,
                 ),
             )
+            slot.bent = true
         }.onFailure { Timber.w(it, "%s stays flat", pane) }
     }
 
@@ -158,5 +200,6 @@ class PaneRig(private val systems: () -> SystemManager) {
     fun destroy() {
         slots.values.forEach { runCatching { it.entity.destroy() } }
         slots.clear()
+        views.clear()
     }
 }

@@ -102,6 +102,18 @@ Sitting up · leaning back · lying flat · lying on your side · standing. In C
 Put the controllers away and do B1 to C11 again. **Pass: nothing is out of reach.** In a dark scene, rest
 your hands in your lap for five minutes: nothing may happen.
 
+## G2. In the dark, with tracking off and one controller
+
+Turn headset tracking off (or turn the room lights off and choose to continue without tracking), keeping
+one controller in your hand.
+
+| # | Do | Should happen |
+|---|---|---|
+| G2.1 | Start the app | Opens straight into dark space without asking for tracking; a clean pointer disc shows where you aim |
+| G2.2 | Point across the wall, push the stick up and down, press and hold a tile | Tiles light amber under the pointer, the wall scrolls smoothly, and a hold opens the item card |
+| G2.3 | Lie back, look at the ceiling, hold B | Both the screen and the pointer re-centre onto the ceiling |
+| G2.4 | Play a film, wait for the bar to close, then press trigger | While watching, no pointer dot or beam sits on the picture; trigger brings back the bar and the pointer |
+
 ## H. Numbers to settle
 
 Write the better number next to each, then change it in `Tuning.kt`, `Pane.kt`, or `Hall` in `core-viewing`.

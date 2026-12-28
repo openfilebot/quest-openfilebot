@@ -104,6 +104,9 @@ class VrState {
     /** Something the headset could not do, for Settings to be honest about. */
     var rateMatching: Boolean by mutableStateOf(true)
 
+    /** 6DoF room tracking is alive. False in the dark or when headset tracking is turned off. */
+    var roomTracked: Boolean by mutableStateOf(true)
+
     fun openCard(page: CardPage) {
         if (card != page) cards += page
     }

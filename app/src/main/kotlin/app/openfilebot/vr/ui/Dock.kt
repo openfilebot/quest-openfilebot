@@ -61,10 +61,18 @@ fun DockPane() {
         ) {
             Box(Modifier.background(Look.Ink, Look.Round).size(width = 146.dp, height = 60.dp), contentAlignment = Alignment.Center) { StatusLine() }
             NowPlaying()
+            val seeingRoom = prefs.roomVisible && app.state.roomTracked
             RoundButton(
-                icon = if (prefs.roomVisible) Icons.Eye else Icons.EyeOff,
-                name = if (prefs.roomVisible) "Hide my room" else "Show my room",
-                onPress = { app.commands.change { it.copy(roomVisible = !it.roomVisible) } },
+                icon = if (seeingRoom) Icons.Eye else Icons.EyeOff,
+                name = if (seeingRoom) "Hide my room" else "Show my room",
+                onPress = {
+                    if (!app.state.roomTracked) {
+                        if (!prefs.roomVisible) app.commands.change { it.copy(roomVisible = true) }
+                        app.commands.say("Headset tracking is off, so your room stays hidden in the dark.")
+                    } else {
+                        app.commands.change { it.copy(roomVisible = !it.roomVisible) }
+                    }
+                },
                 rest = Look.Ink,
             )
             if (refresh.running) {

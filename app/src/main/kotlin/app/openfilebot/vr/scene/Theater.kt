@@ -2,6 +2,8 @@ package app.openfilebot.vr.scene
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.Surface
 import app.openfilebot.vr.Tuning
 import app.openfilebot.vr.model.BarMenu
@@ -10,6 +12,7 @@ import app.openfilebot.vr.model.Place
 import app.openfilebot.vr.model.Sight
 import app.openfilebot.vr.model.Stage
 import app.openfilebot.vr.ui.App
+import app.openfilebot.vr.viewing.AimMode
 import app.openfilebot.vr.viewing.Anchor
 import app.openfilebot.vr.viewing.AnchorStyle
 import app.openfilebot.vr.viewing.FormatDetector
@@ -25,6 +28,7 @@ import app.openfilebot.vr.viewing.Rooms
 import app.openfilebot.vr.viewing.SceneKind
 import app.openfilebot.vr.viewing.Size2
 import app.openfilebot.vr.viewing.Sizes
+import app.openfilebot.vr.viewing.TrackingJudge
 import app.openfilebot.vr.viewing.Vec3
 import app.openfilebot.vr.viewing.ViewingPrefs
 import app.openfilebot.vr.viewing.fitInside
@@ -77,9 +81,11 @@ class Theater(
     private val film = FilmScreen(activity)
     private val rooms = RoomSet(activity)
     private val edge = HoldEdge(activity)
+    private val aimMark = AimMark(activity)
     private val screenLight = ScreenLight()
     private val pads = PadReader(activity, rig)
     private val gestures = Gestures()
+    private val tracking = TrackingJudge()
     private var rate: DisplayRate? = null
     private var tap: SdkByName.Tap? = null
     private var click: SceneAudioAsset? = null
@@ -134,7 +140,12 @@ class Theater(
             field = value
             gestures.reset()
             state.holding = false
+            if (!value) pads.clearFallback()
         }
+
+    fun onKeyEvent(event: KeyEvent) = pads.onKeyEvent(event)
+
+    fun onMotionEvent(event: MotionEvent) = pads.onMotionEvent(event)
 
     private class Head(val position: Vec3, val rotation: Quat)
 
@@ -146,7 +157,8 @@ class Theater(
     /** The scene exists. */
     fun open() {
         val scene = activity.scene
-        scene.setReferenceSpace(ReferenceSpace.LOCAL_FLOOR)
+        runCatching { scene.setReferenceSpace(ReferenceSpace.LOCAL_FLOOR) }
+            .onFailure { runCatching { scene.setReferenceSpace(ReferenceSpace.LOCAL) } }
         scene.setViewOrigin(0f, 0f, 0f, 0f)
         // Only the controllers' own models are lit; everything else brings its light with it.
         scene.setLightingEnvironment(
@@ -172,13 +184,16 @@ class Theater(
         val now = SystemClock.uptimeMillis()
         val delta = (now - lastFrame).coerceIn(1L, 100L).toFloat()
         lastFrame = now
-        val head = head() ?: return
+        val head = head(now) ?: return
         if (!placed) {
             placed = true
             // Nobody has said which way is forward yet, so a head tipped down at the start means nothing.
             anchor = Anchor.from(head.position, head.rotation, AnchorStyle.ROOM)
+            pads.recentre(anchor.rotation)
         }
-        read(now, head)
+        read(now, delta, head)
+        val roomTracked = tracking.update(now, head.position, head.rotation, pads.anySixDof, pads.anyController)
+        if (state.roomTracked != roomTracked) state.roomTracked = roomTracked
         session.tick(now)
 
         val watching = state.place == Place.THEATRE
@@ -190,8 +205,8 @@ class Theater(
         blink(delta)
         mindTheBar(now)
 
-        val framed = framed(sight, scene)
-        val seeRoom = seesOwnRoom(watching, scene)
+        val seeRoom = seesOwnRoom(watching, scene, roomTracked)
+        val framed = framed(sight, scene, seeRoom)
         val hall = scene.takeIf { watching && it.hasRoom && !seeRoom && !state.lens }
         room(hall, sight, framed)
         picture(head, sight, framed, visible = watching && !state.lens)
@@ -214,17 +229,19 @@ class Theater(
         }
     }
 
-    private fun head(): Head? {
+    private fun head(now: Long): Head? {
         val pose = activity.scene.getViewerPose()
-        // Until the first pose arrives everything reads as zero, and "forward" would be the floor.
-        if (pose.t.x == 0f && pose.t.y == 0f && pose.t.z == 0f) return null
-        return Head(pose.t.toVec(), pose.q.toQuat().normalized())
+        val position = pose.t.toVec()
+        val rawRotation = pose.q.toQuat()
+        // Wait only while the headset has delivered no rotation yet; in 3DoF, position stays (0, 0, 0) for good.
+        if (!tracking.acceptViewerPose(now, position, rawRotation)) return null
+        return Head(position, rawRotation.normalized())
     }
 
     // ── Hands ───────────────────────────────────────────────────────────────────────────────
 
-    private fun read(now: Long, head: Head) {
-        val pad = pads.read(now, anchor, head.position)
+    private fun read(now: Long, delta: Float, head: Head) {
+        val pad = pads.read(now, delta, focused, anchor, head.position, head.rotation)
         if (state.hands != pads.hands) state.hands = pads.hands
         if (!focused) return
         if (pads.over == Pane.BAR || pads.over == Pane.MENU || pads.over == Pane.LINE_UP) barTouchedAt = now
@@ -249,13 +266,14 @@ class Theater(
         // Taken now: by the time the eye is closed the bar may be somewhere else.
         val opened = controls.rotation.takeIf { onBar }
         blinkThen {
-            head()?.let { head ->
+            head(SystemClock.uptimeMillis())?.let { head ->
                 val way = if (opened == null) head.rotation else Anchor.meantBy(opened, head.rotation)
                 anchor = Anchor.from(head.position, way, style)
                 controls = Anchor.from(head.position, way, AnchorStyle.EXACT)
                 captionAnchor = controls
                 barCame = false
                 lift = 0f
+                pads.recentre(anchor.rotation)
             }
         }
     }
@@ -331,7 +349,7 @@ class Theater(
 
         if (state.barOpen && !barWasOpen) {
             barTouchedAt = now
-            head()?.let {
+            head(now)?.let {
                 controls = Anchor.from(it.position, it.rotation, AnchorStyle.EXACT)
                 val spot = anchor.place(Pane.BAR.yaw, Pane.BAR.pitch, Pane.BAR.distance).position
                 barCame = (it.rotation.forward dot (spot - it.position).normalized()) < AWAY_COSINE
@@ -386,7 +404,7 @@ class Theater(
     // ── Where it goes ───────────────────────────────────────────────────────────────────────
 
     /** Where a flat picture hangs: on the wall of a hall, or by itself in front of you. */
-    private fun framed(sight: Sight, scene: SceneKind): Framed {
+    private fun framed(sight: Sight, scene: SceneKind, seeRoom: Boolean): Framed {
         val share = sight.sizePercent.coerceAtMost(Sight.largest(scene, sight.seat)) / 100f
         val shape = sight.aspect.ratio ?: session.picture
             ?.let { FormatDetector.displayAspect(it.width, it.height, it.pixelRatio, session.format.stereo) }
@@ -400,7 +418,7 @@ class Theater(
             val middle = Placement(anchor.at(Vec3(0f, up - eyes, distance)), anchor.rotation)
             return Framed(middle, fitInside(hall.screen * share, shape), middle, if (sight.masked) 0.001f else share, distance)
         }
-        val distance = if (prefs.roomVisible) VOID_IN_A_ROOM else VOID_IN_THE_DARK
+        val distance = if (seeRoom) VOID_IN_A_ROOM else VOID_IN_THE_DARK
         val wide = Sizes.flatWidth(sight.seat.screenDegrees, distance) * share
         val middle = anchor.place(0f, 0f, distance)
         return Framed(middle, fitInside(Size2(wide, wide / Tuning.SCREEN_SHAPE), shape), middle, 0.001f, distance)
@@ -549,12 +567,19 @@ class Theater(
     private fun towards(from: Float, to: Float, step: Float): Float =
         if (abs(to - from) <= step) to else if (to > from) from + step else from - step
 
-    /** Your own room: at home, in the void, and whenever you need to see your phone. */
-    private fun seesOwnRoom(watching: Boolean, scene: SceneKind): Boolean = when {
-        state.lens || state.card is CardPage.PhoneCode || state.place == Place.COMING_IN -> true
-        !watching -> prefs.roomVisible
-        session.phase == Phase.NeedsPhone -> true
-        else -> prefs.roomVisible && scene == SceneKind.VOID && (!session.isFilm || session.format.isFlat)
+    /**
+     * Your own room: at home, in the void, and whenever you need to see your phone — provided headset
+     * tracking is actually running. With tracking off in the dark, passthrough is off too.
+     */
+    private fun seesOwnRoom(watching: Boolean, scene: SceneKind, roomTracked: Boolean): Boolean {
+        if (!roomTracked) return false
+        return when {
+            state.lens || state.card is CardPage.PhoneCode -> true
+            state.place == Place.COMING_IN -> prefs.roomVisible
+            !watching -> prefs.roomVisible
+            session.phase == Phase.NeedsPhone -> true
+            else -> prefs.roomVisible && scene == SceneKind.VOID && (!session.isFilm || session.format.isFlat)
+        }
     }
 
     private fun ownRoom(visible: Boolean, watching: Boolean, delta: Float) {
@@ -586,15 +611,34 @@ class Theater(
         runCatching { activity.scene.setPassthroughLUT(table) }.onFailure { Timber.w(it, "your room cannot be dimmed") }
     }
 
-    /** Controllers are drawn only in the dark, and only while there is something to point them at. */
+    /**
+     * Controllers are drawn only in the dark, only while there is something to point them at, and only
+     * while their 6DoF pose is real; in 3DoF or gaze mode, [aimMark] draws the calibrated pointer instead
+     * of leaving a frozen controller mesh floating in space.
+     */
     private fun hands(seeRoom: Boolean, watching: Boolean) {
-        val shown = !seeRoom && (!watching || state.barOpen || state.card != null || !session.watching)
-        if (controllersShown == shown) return
-        controllersShown = shown
-        activity.systemManager.findSystem<AvatarSystem>().apply {
-            setShowControllers(shown)
-            setShowHands(shown)
+        val uiActive = !watching || state.barOpen || state.menu != null || state.lineUpOpen || state.card != null || !session.watching
+        val shown = pads.aimMode == AimMode.SIX_DOF && !seeRoom && uiActive
+        if (controllersShown != shown) {
+            controllersShown = shown
+            activity.systemManager.findSystem<AvatarSystem>().apply {
+                setShowControllers(shown)
+                setShowHands(shown)
+            }
         }
+        val interactiveMarquee = watching && !state.lineUpOpen && when (session.phase) {
+            Phase.NeedsPhone, is Phase.TooBig, is Phase.Failed, is Phase.Ended -> true
+            Phase.Watching -> !session.isFilm || session.unsure
+            else -> false
+        }
+        aimMark.show(
+            mode = pads.aimMode,
+            uiActive = (uiActive || interactiveMarquee) && !state.lens,
+            ray = pads.aimRay,
+            hit = pads.panelHit.takeUnless { state.lens },
+            pressed = pads.primaryDown,
+            veil = veil,
+        )
     }
 
     // ── Sound ───────────────────────────────────────────────────────────────────────────────
@@ -645,6 +689,7 @@ class Theater(
         commands.stage = null
         session.screen = null
         pads.stop()
+        aimMark.destroy()
         edge.destroy()
         rooms.destroy()
         film.destroyAll()

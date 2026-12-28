@@ -287,7 +287,10 @@ private fun SceneMenu(prefs: ViewingPrefs) {
             Segments(Seat.entries.map { it to "${it.screenDegrees.toInt()}°" }, sight.seat, { commands.chooseSeat(it) }, Modifier.fillMaxWidth(), stretch = true)
         }
         SwitchLine("See my room", prefs.roomVisible, { on -> commands.change { it.copy(roomVisible = on) } })
-        Slide("Dim my room", prefs.roomDim / 100f, { v -> commands.change { it.copy(roomDim = (v * 100).toInt()) } }, shown = "${prefs.roomDim}%", enabled = prefs.roomVisible)
+        Slide("Dim my room", prefs.roomDim / 100f, { v -> commands.change { it.copy(roomDim = (v * 100).toInt()) } }, shown = "${prefs.roomDim}%", enabled = prefs.roomVisible && app.state.roomTracked)
+        if (!app.state.roomTracked) {
+            Note("Headset tracking is off, so Void stays dark.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+        }
     }
 }
 

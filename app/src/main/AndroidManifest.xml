@@ -8,8 +8,12 @@
         horizonos:minSdkVersion="69"
         horizonos:targetSdkVersion="69" />
 
-    <!-- Works sitting still or walking about. -->
-    <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" />
+    <!-- Works sitting still, walking about, or in the dark with tracking off. -->
+    <uses-feature
+        android:name="android.hardware.vr.headtracking"
+        android:required="false"
+        android:version="1"
+        tools:node="replace" />
     <uses-feature android:glEsVersion="0x00030001" />
 
     <!-- Hands and controllers are equals; neither is required. -->
