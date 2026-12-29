@@ -18,6 +18,7 @@ import app.openfilebot.vr.look.LocalTouch
 import app.openfilebot.vr.look.Touch
 import app.openfilebot.vr.model.Account
 import app.openfilebot.vr.model.Commands
+import app.openfilebot.vr.model.Theatres
 import app.openfilebot.vr.model.VrState
 import app.openfilebot.vr.scene.Pane
 import app.openfilebot.vr.watch.Reach
@@ -32,6 +33,7 @@ class App(
     val account: Account,
     val commands: Commands,
     val reach: Reach,
+    val theatres: Theatres,
 ) {
     /**
      * Which surfaces are on show, including those fading out. A surface that is not draws nothing at

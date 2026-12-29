@@ -48,16 +48,6 @@ enum class Seat(val label: String, val screenDegrees: Float) {
     fun distanceTo(boardWidth: Float): Float = boardWidth / (2f * tan(screenDegrees.toRadians() / 2f))
 }
 
-enum class SceneKind(val label: String) {
-    CINEMA("Cinema"),
-    GRAND("Grand"),
-    MOON("Moon"),
-    VOID("Void"),
-    ;
-
-    val hasRoom: Boolean get() = this != VOID
-}
-
 /** A shape forced on the picture, for files that carry the wrong one. */
 enum class AspectChoice(val label: String, val ratio: Float?) {
     AS_FILMED("As filmed", null),

@@ -49,24 +49,27 @@ object Tuning {
     const val WIDEST_DEGREES = 100f
     const val SMALLEST_PERCENT = 40
     const val LARGEST_PERCENT = 180
+
+    /** A proscenium is not much wider than its screen. */
+    const val LARGEST_IN_A_THEATRE = 120
     const val SIZE_STEP = 4
 
     /** Captions, readouts and messages float this much nearer than the film, so they never sit inside it. */
     const val NEARER_THAN_FILM = 0.92f
 
     // ── Light ───────────────────────────────────────────────────────────────────────────────
-    /** Aisle and cove lights: tungsten, dimmed. */
-    val HOUSE = Rgb(1f, 0.71f, 0.42f)
+    /** How bright a theatre is with its house lights right down, against how it was made. */
+    const val DARKEST = 0.08f
 
     /** What is left of the house lights while a film plays: just enough to know where you are. */
     const val HOUSE_WHILE_PLAYING = 0.05f
     const val HOUSE_WHILE_OPENING = 0.12f
 
-    /** Turns a share of screen light into a colour on a wall. */
-    const val FILM_GAIN = 2.6f
+    /** How much of the film's colour a theatre takes on. */
+    const val FILM_GAIN = 0.5f
     const val LIGHT_SAMPLES_PER_SECOND = 8
 
-    /** How quickly each smoothing stage of the room follows the film. */
+    /** How quickly each smoothing stage of the theatre follows the film. */
     const val LIGHT_FOLLOW = 220f
 
     // ── Hands ───────────────────────────────────────────────────────────────────────────────

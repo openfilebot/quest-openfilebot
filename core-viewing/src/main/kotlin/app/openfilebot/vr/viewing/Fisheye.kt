@@ -4,6 +4,11 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** The triangles of a surface to be drawn. */
+class MeshPlan(val positions: FloatArray, val normals: FloatArray, val uvs: FloatArray, val indices: IntArray) {
+    val vertexCount: Int get() = positions.size / 3
+}
+
 /**
  * A picture still as a fisheye lens drew it, put back where the lens saw it.
  *

@@ -8,18 +8,17 @@ import android.os.Looper
 import android.view.PixelCopy
 import android.view.Surface
 import app.openfilebot.vr.viewing.Rgb
-import app.openfilebot.vr.viewing.RoomLight
 import app.openfilebot.vr.viewing.Stereo
 import timber.log.Timber
 import kotlin.math.sqrt
 
 /**
- * What colour the film is right now: left, middle and right.
+ * What colour the film is right now.
  *
  * The film goes straight to the compositor and no shader ever sees it. So a few
  * times a second the headset is asked for a copy of the last frame, scaled down to the size of a
- * stamp, and three averages of that light the room. If it says no three times running, it is not
- * asked again, and the room keeps a steady dim glow.
+ * stamp, and the average of that lights the theatre. If it says no three times running, it is not
+ * asked again, and the theatre keeps a steady dim glow.
  */
 class ScreenLight {
     private val thread = HandlerThread("screen-light").apply { start() }
@@ -31,12 +30,12 @@ class ScreenLight {
     private var zeroReads = 0
 
     /** Main thread only, like everything here that is not the copy itself. */
-    var zones: List<Rgb> = DARK
+    var colour: Rgb = Rgb.BLACK
         private set
 
     val refused: Boolean get() = refusals >= GIVE_UP_AFTER
 
-    /** Asks for the colours of whatever was last drawn to [surface]. The answer lands in [zones]. */
+    /** Asks for the colour of whatever was last drawn to [surface]. The answer lands in [colour]. */
     fun look(surface: Surface, stereo: Stereo) {
         if (busy || refused) return
         busy = true
@@ -46,14 +45,14 @@ class ScreenLight {
                 busy = false
                 if (found != null) {
                     refusals = 0
-                    val empty = found.all { it.r < 0.002f && it.g < 0.002f && it.b < 0.002f }
-                    val lit = zones.any { it.r > 0.02f || it.g > 0.02f || it.b > 0.02f }
+                    val empty = found.distance(Rgb.BLACK) < 0.002f
+                    val lit = colour.distance(Rgb.BLACK) > 0.02f
                     if (empty && lit && ++zeroReads < 2) return@post
                     if (!empty) zeroReads = 0
-                    zones = found
+                    colour = found
                 } else if (++refusals == GIVE_UP_AFTER) {
-                    Timber.i("the film's colours cannot be read here; the room keeps a steady glow")
-                    zones = GLOW
+                    Timber.i("the film's colours cannot be read here; the theatre keeps a steady glow")
+                    colour = GLOW
                 }
             }
         }
@@ -61,7 +60,7 @@ class ScreenLight {
 
     fun dark() {
         zeroReads = 0
-        zones = if (refused) GLOW else DARK
+        colour = if (refused) GLOW else Rgb.BLACK
     }
 
     /**
@@ -91,27 +90,23 @@ class ScreenLight {
     }
 
     /** Averages light, not numbers: squaring first keeps a small bright lamp from vanishing. */
-    private fun average(bitmap: Bitmap, stereo: Stereo): List<Rgb> {
+    private fun average(bitmap: Bitmap, stereo: Stereo): Rgb {
         val columns = if (stereo == Stereo.SIDE_BY_SIDE) bitmap.width / 2 else bitmap.width
         val rows = if (stereo == Stereo.TOP_BOTTOM) bitmap.height / 2 else bitmap.height
-        return List(RoomLight.ZONES) { zone ->
-            val from = columns * zone / RoomLight.ZONES
-            val until = (columns * (zone + 1) / RoomLight.ZONES).coerceAtLeast(from + 1)
-            var r = 0f
-            var g = 0f
-            var b = 0f
-            for (y in 0 until rows) for (x in from until until) {
-                val pixel = bitmap.getPixel(x, y)
-                val red = Color.red(pixel) / 255f
-                val green = Color.green(pixel) / 255f
-                val blue = Color.blue(pixel) / 255f
-                r += red * red
-                g += green * green
-                b += blue * blue
-            }
-            val count = (rows * (until - from)).coerceAtLeast(1)
-            Rgb(sqrt(r / count), sqrt(g / count), sqrt(b / count))
+        var r = 0f
+        var g = 0f
+        var b = 0f
+        for (y in 0 until rows) for (x in 0 until columns) {
+            val pixel = bitmap.getPixel(x, y)
+            val red = Color.red(pixel) / 255f
+            val green = Color.green(pixel) / 255f
+            val blue = Color.blue(pixel) / 255f
+            r += red * red
+            g += green * green
+            b += blue * blue
         }
+        val count = (rows * columns).coerceAtLeast(1)
+        return Rgb(sqrt(r / count), sqrt(g / count), sqrt(b / count))
     }
 
     private fun oneEye(bitmap: Bitmap, stereo: Stereo): Bitmap = when (stereo) {
@@ -146,7 +141,6 @@ class ScreenLight {
         const val STAMP_HEIGHT = 18
         const val STILL_WIDTH = 640
         const val GIVE_UP_AFTER = 3
-        val DARK = List(RoomLight.ZONES) { Rgb.BLACK }
-        val GLOW = List(RoomLight.ZONES) { Rgb(0.13f, 0.14f, 0.18f) }
+        val GLOW = Rgb(0.13f, 0.14f, 0.18f)
     }
 }

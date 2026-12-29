@@ -12,7 +12,7 @@ class FilmMemoryCodecTest {
         watched = true,
         updatedAtMs = 1_800_000_000_000,
         format = FilmFormat(Projection.DOME_180, Stereo.SIDE_BY_SIDE),
-        scene = SceneKind.MOON,
+        theatre = "abyssal-observatory",
         seat = Seat.BACK,
         sizePercent = 120,
         curved = false,
@@ -62,7 +62,7 @@ class ViewingPrefsCodecTest {
     @Test
     fun `everything chosen comes back`() {
         val prefs = ViewingPrefs(
-            scene = SceneKind.VOID, seat = Seat.FRONT, seatHeight = -2, curved = true, masked = true,
+            theatre = Theatre.VOID, seat = Seat.FRONT, seatHeight = -2, curved = true, masked = true,
             screenLight = 10, houseLight = 90, continuePlayback = false, autoNext = false,
             preciseSeeking = true, skipSeconds = 30, captionsOn = true, captionSize = CaptionSize.HUGE,
             captionHeight = 3, volume = 140, soundFromScreen = false, refreshRate = 90,
@@ -83,42 +83,5 @@ class ViewingPrefsCodecTest {
     fun `values out of range are brought back`() {
         val odd = ViewingPrefsCodec.decode("""{"volume":900,"skip":7,"rate":144,"scene":"MARS","roomDim":-5}""")
         assertEquals(ViewingPrefs(volume = 150, roomDim = 0), odd)
-    }
-}
-
-class RoomLightTest {
-
-    private val screen = LightScreen(Vec3(0f, 3f, 0f), 14f, 7.9f)
-
-    @Test
-    fun `the two sides of the room mirror each other`() {
-        val left = RoomLight.fromScreen(Vec3(-9f, 3f, -8f), Vec3.RIGHT, screen)
-        val right = RoomLight.fromScreen(Vec3(9f, 3f, -8f), Vec3(-1f, 0f, 0f), screen)
-        assertEquals(left[0], right[2], 1e-4f)
-        assertEquals(left[1], right[1], 1e-4f)
-        assertEquals(left[2], right[0], 1e-4f)
-        assertTrue(left.sum() > 0f)
-    }
-
-    @Test
-    fun `nothing behind the screen or facing away is lit`() {
-        assertEquals(0f, RoomLight.fromScreen(Vec3(0f, 3f, 5f), Vec3(0f, 0f, -1f), screen).sum())
-        assertEquals(0f, RoomLight.fromScreen(Vec3(0f, 3f, -8f), Vec3(0f, 0f, -1f), screen).sum())
-    }
-
-    @Test
-    fun `nearer is brighter and nothing outshines the screen`() {
-        val near = RoomLight.fromScreen(Vec3(0f, 8f, -3f), Vec3(0f, -1f, 0f), screen).sum()
-        val far = RoomLight.fromScreen(Vec3(0f, 8f, -15f), Vec3(0f, -1f, 0f), screen).sum()
-        assertTrue(near > far)
-        assertTrue(near in 0f..1.2f)
-    }
-
-    @Test
-    fun `a dark film leaves only the house lights`() {
-        val black = List(RoomLight.ZONES) { Rgb.BLACK }
-        val house = Rgb(1f, 0.8f, 0.5f)
-        assertEquals(house * 0.25f, RoomLight.colourOf(floatArrayOf(0.2f, 0.3f, 0.2f), black, 1f, house, 0.25f))
-        assertEquals(Rgb.BLACK, RoomLight.colourOf(floatArrayOf(0.2f, 0.3f, 0.2f), black, 1f, Rgb.BLACK, 0.25f))
     }
 }

@@ -18,16 +18,14 @@ import app.openfilebot.vr.viewing.AnchorStyle
 import app.openfilebot.vr.viewing.FormatDetector
 import app.openfilebot.vr.viewing.Gesture
 import app.openfilebot.vr.viewing.Gestures
-import app.openfilebot.vr.viewing.Hall
 import app.openfilebot.vr.viewing.Placement
 import app.openfilebot.vr.viewing.Projection
 import app.openfilebot.vr.viewing.Quat
 import app.openfilebot.vr.viewing.Rgb
-import app.openfilebot.vr.viewing.RoomLight
-import app.openfilebot.vr.viewing.Rooms
-import app.openfilebot.vr.viewing.SceneKind
 import app.openfilebot.vr.viewing.Size2
 import app.openfilebot.vr.viewing.Sizes
+import app.openfilebot.vr.viewing.Theatre
+import app.openfilebot.vr.viewing.TheatreModel
 import app.openfilebot.vr.viewing.TrackingJudge
 import app.openfilebot.vr.viewing.Vec3
 import app.openfilebot.vr.viewing.ViewingPrefs
@@ -46,9 +44,6 @@ import com.meta.spatial.spatialaudio.SpatialAudioFeature
 import com.meta.spatial.toolkit.AppSystemActivity
 import com.meta.spatial.toolkit.AvatarSystem
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.math.abs
 import kotlin.math.exp
@@ -79,7 +74,7 @@ class Theater(
     private val prefs: ViewingPrefs get() = app.parts.prefs().value
 
     private val film = FilmScreen(activity)
-    private val rooms = RoomSet(activity)
+    private val theatre = TheatreSet(activity, app.theatres, scope)
     private val edge = HoldEdge(activity)
     private val aimMark = AimMark(activity)
     private val screenLight = ScreenLight()
@@ -127,11 +122,10 @@ class Theater(
     private var dimStep = -1
     private var dim = 0f
     private var house = 0f
-    private var stagedZones = List(RoomLight.ZONES) { Rgb.BLACK }
-    private var zones = List(RoomLight.ZONES) { Rgb.BLACK }
+    private var stagedColour = Rgb.BLACK
+    private var colour = Rgb.BLACK
     private var controllersShown: Boolean? = null
     private var soundPlaced: Pair<Int, WatchSession.Sound>? = null
-    private val building = HashSet<SceneKind>()
 
     /** The system menu is over us, or the headset is off: buttons are not ours to act on. */
     var focused = true
@@ -198,23 +192,24 @@ class Theater(
 
         val watching = state.place == Place.THEATRE
         val sight = Sight.of(session, app.parts.prefs())
-        // A sphere has no room around it, whatever was chosen for flat films.
-        val scene = if (session.isFilm && !session.format.isFlat) SceneKind.VOID else sight.scene
-        keepStyle(head, if (watching && scene.hasRoom) AnchorStyle.ROOM else AnchorStyle.EXACT)
-        follow(head, delta, watching && session.isFilm && !scene.hasRoom)
+        // A sphere has no theatre around it, whatever was chosen for flat films.
+        val chosen = sight.theatre.takeIf { it != Theatre.VOID && !(session.isFilm && !session.format.isFlat) }
+        keepStyle(head, if (watching && chosen != null) AnchorStyle.ROOM else AnchorStyle.EXACT)
+        follow(head, delta, watching && session.isFilm && chosen == null)
         blink(delta)
         mindTheBar(now)
 
-        val seeRoom = seesOwnRoom(watching, scene, roomTracked)
-        val framed = framed(sight, scene, seeRoom)
-        val hall = scene.takeIf { watching && it.hasRoom && !seeRoom && !state.lens }
-        room(hall, sight, framed)
+        val seeRoom = seesOwnRoom(watching, chosen != null, roomTracked)
+        theatre.show(chosen.takeIf { watching && !seeRoom && !state.lens })
+        val model = chosen?.let { theatre.model ?: TheatreModel.PLAIN }
+        val framed = framed(sight, model, seeRoom)
+        model?.let { placeTheatre(it, sight, framed) }
         picture(head, sight, framed, visible = watching && !state.lens)
         want(watching)
         place(head, watching, framed, delta)
         lookAway(now, head, watching, framed)
         ownRoom(seeRoom, watching, delta)
-        light(now, delta, hall != null, watching)
+        light(now, delta, watching)
         soundFromScreen()
         hands(seeRoom, watching)
         rate?.set(prefs.refreshRate, session.picture?.fps?.takeIf { watching && session.isFilm && it > 0f })
@@ -280,7 +275,7 @@ class Theater(
 
     override fun drag(yaw: Float, pitch: Float) {
         anchor = if (style == AnchorStyle.ROOM) {
-            // A room turns around you but never tips; up and down moves the picture on its wall.
+            // A theatre turns around you but never tips; up and down moves the picture on its wall.
             lift = (lift + tan(pitch.toRadians()) * 12f).coerceIn(-0.5f, 2.4f)
             anchor.turned(yaw, 0f)
         } else {
@@ -403,20 +398,19 @@ class Theater(
 
     // ── Where it goes ───────────────────────────────────────────────────────────────────────
 
-    /** Where a flat picture hangs: on the wall of a hall, or by itself in front of you. */
-    private fun framed(sight: Sight, scene: SceneKind, seeRoom: Boolean): Framed {
-        val share = sight.sizePercent.coerceAtMost(Sight.largest(scene, sight.seat)) / 100f
+    /** Where a flat picture hangs: at the screen of a theatre, or by itself in front of you. */
+    private fun framed(sight: Sight, model: TheatreModel?, seeRoom: Boolean): Framed {
+        val share = sight.sizePercent.coerceAtMost(Sight.largest(sight.theatre, sight.seat)) / 100f
         val shape = sight.aspect.ratio ?: session.picture
             ?.let { FormatDetector.displayAspect(it.width, it.height, it.pixelRatio, session.format.stereo) }
             ?: Tuning.SCREEN_SHAPE
-        val hall = Hall.of(scene)
-        if (hall != null) {
-            val distance = sight.seat.distanceTo(hall.screen.width)
-            val eyes = hall.eyeAt(distance) + prefs.seatHeight * Tuning.SEAT_STEP
+        if (model != null) {
+            val distance = sight.seat.distanceTo(model.screen.width)
             // A bigger screen grows up from its foot, where the seats in front would hide it.
-            val up = max(0f, share - 1f) * hall.screen.height / 2f + lift
-            val middle = Placement(anchor.at(Vec3(0f, up - eyes, distance)), anchor.rotation)
-            return Framed(middle, fitInside(hall.screen * share, shape), middle, if (sight.masked) 0.001f else share, distance)
+            val up = model.screenHeight + max(0f, share - 1f) * model.screen.height / 2f + lift
+            val middle = Placement(anchor.at(Vec3(0f, up - eyes(model, sight), distance)), anchor.rotation)
+            val behind = Placement(middle.position + anchor.rotation * Vec3(0f, 0f, BOARD_BEHIND), anchor.rotation)
+            return Framed(middle, fitInside(model.screen * share, shape), behind, if (sight.masked) 0.001f else share, distance)
         }
         val distance = if (seeRoom) VOID_IN_A_ROOM else VOID_IN_THE_DARK
         val wide = Sizes.flatWidth(sight.seat.screenDegrees, distance) * share
@@ -514,25 +508,18 @@ class Theater(
         if (state.lookingAway != says) state.lookingAway = says
     }
 
-    // ── The room ────────────────────────────────────────────────────────────────────────────
+    // ── The theatre ─────────────────────────────────────────────────────────────────────────
 
-    private fun room(scene: SceneKind?, sight: Sight, framed: Framed) {
-        if (scene != null && !rooms.has(scene) && building.add(scene)) {
-            scope.launch {
-                val began = SystemClock.uptimeMillis()
-                val patches = withContext(Dispatchers.Default) { Rooms.build(scene) }
-                rooms.add(scene, patches)
-                Timber.i("%s built in %d ms, %d pieces", scene, SystemClock.uptimeMillis() - began, patches.size)
-            }
-        }
-        rooms.show(scene, framed.distance)
-        val hall = scene?.let { Hall.of(it) } ?: return
-        val distance = sight.seat.distanceTo(hall.screen.width)
-        val eyes = hall.eyeAt(distance) + prefs.seatHeight * Tuning.SEAT_STEP
-        rooms.place(Placement(anchor.at(Vec3(0f, -eyes, distance)), anchor.rotation), framed.board, framed.boardScale)
+    private fun eyes(model: TheatreModel, sight: Sight): Float =
+        model.eyeAt(sight.seat) + prefs.seatHeight * Tuning.SEAT_STEP
+
+    /** Changing seats moves the theatre, and you stay where you are. */
+    private fun placeTheatre(model: TheatreModel, sight: Sight, framed: Framed) {
+        val screen = anchor.at(Vec3(0f, model.screenHeight - eyes(model, sight), sight.seat.distanceTo(model.screen.width)))
+        theatre.place(Placement(screen, anchor.rotation), framed.board, model.screen, framed.boardScale)
     }
 
-    private fun light(now: Long, delta: Float, inHall: Boolean, watching: Boolean) {
+    private fun light(now: Long, delta: Float, watching: Boolean) {
         val playing = session.watching && session.wanted
         val pulse = 0.5f + 0.5f * sin(now / 700f)
         val target = when {
@@ -547,7 +534,7 @@ class Theater(
         house = towards(house, target, delta / if (target < house) Tuning.LIGHTS_DOWN else Tuning.LIGHTS_UP)
 
         val surface = film.surface
-        if (inHall && session.isFilm && session.playing && surface != null && prefs.screenLight > 0) {
+        if (theatre.shown && session.isFilm && session.playing && surface != null && prefs.screenLight > 0) {
             if (now - lastLookAt > 1_000 / Tuning.LIGHT_SAMPLES_PER_SECOND) {
                 lastLookAt = now
                 screenLight.look(surface, session.format.stereo)
@@ -556,12 +543,12 @@ class Theater(
             screenLight.dark()
         }
         val share = 1f - exp(-delta / Tuning.LIGHT_FOLLOW)
-        stagedZones = stagedZones.mapIndexed { i, zone -> smoothZone(zone, screenLight.zones[i], share) }
-        zones = zones.mapIndexed { i, zone -> smoothZone(zone, stagedZones[i], share) }
-        if (inHall) rooms.light(zones, prefs.screenLight / 100f, house, veil)
+        stagedColour = smooth(stagedColour, screenLight.colour, share)
+        colour = smooth(colour, stagedColour, share)
+        theatre.light(colour * (prefs.screenLight / 100f * Tuning.FILM_GAIN), house, veil)
     }
 
-    private fun smoothZone(from: Rgb, to: Rgb, share: Float): Rgb =
+    private fun smooth(from: Rgb, to: Rgb, share: Float): Rgb =
         if (from.distance(to) < 1e-5f) to else from.towards(to, share)
 
     private fun towards(from: Float, to: Float, step: Float): Float =
@@ -571,14 +558,14 @@ class Theater(
      * Your own room: at home, in the void, and whenever you need to see your phone — provided headset
      * tracking is actually running. With tracking off in the dark, passthrough is off too.
      */
-    private fun seesOwnRoom(watching: Boolean, scene: SceneKind, roomTracked: Boolean): Boolean {
+    private fun seesOwnRoom(watching: Boolean, inTheatre: Boolean, roomTracked: Boolean): Boolean {
         if (!roomTracked) return false
         return when {
             state.lens || state.card is CardPage.PhoneCode -> true
             state.place == Place.COMING_IN -> prefs.roomVisible
             !watching -> prefs.roomVisible
             session.phase == Phase.NeedsPhone -> true
-            else -> prefs.roomVisible && scene == SceneKind.VOID && (!session.isFilm || session.format.isFlat)
+            else -> prefs.roomVisible && !inTheatre && (!session.isFilm || session.format.isFlat)
         }
     }
 
@@ -596,7 +583,7 @@ class Theater(
             // Clear, because now you have to find your phone.
             state.card is CardPage.PhoneCode || (watching && session.phase == Phase.NeedsPhone) -> 0f
             state.place == Place.COMING_IN -> 0.35f
-            // The house lights of a room you did not build: down for the film, up when it stops.
+            // The house lights: down for the film, up when it stops.
             watching && session.isFilm && session.watching && session.wanted -> 1f - (1f - chosen) * 0.4f
             else -> chosen
         }
@@ -691,7 +678,7 @@ class Theater(
         pads.stop()
         aimMark.destroy()
         edge.destroy()
-        rooms.destroy()
+        theatre.destroy()
         film.destroyAll()
         rig.destroy()
         screenLight.close()
@@ -703,6 +690,8 @@ class Theater(
         const val AUDIO_ID = 1
 
         /** With your own room around it a screen belongs inside it; in the dark it can be far away. */
+        /** The black board sits just behind the picture. */
+        const val BOARD_BEHIND = 0.04f
         const val VOID_IN_A_ROOM = 3.2f
         const val VOID_IN_THE_DARK = 9f
     }

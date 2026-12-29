@@ -138,7 +138,7 @@ private fun Display(prefs: ViewingPrefs) {
     Tenths("Brightness", prefs.brightness, 50, 150) { v -> change { it.copy(brightness = v) } }
     Tenths("Contrast", prefs.contrast, 50, 150) { v -> change { it.copy(contrast = v) } }
     SwitchLine("Trim the screen to the film", prefs.masked, { on -> change { it.copy(masked = on) } }, detail = "Off: black above and below stays part of the screen")
-    Slide("Light from the film on the room", prefs.screenLight / 100f, { v -> change { it.copy(screenLight = (v * 100).toInt()) } }, shown = "${prefs.screenLight}%")
+    Slide("Light from the film on the theatre", prefs.screenLight / 100f, { v -> change { it.copy(screenLight = (v * 100).toInt()) } }, shown = "${prefs.screenLight}%")
     Slide("House lights when paused", prefs.houseLight / 100f, { v -> change { it.copy(houseLight = (v * 100).toInt()) } }, shown = "${prefs.houseLight}%")
 }
 
@@ -163,7 +163,7 @@ private fun Control(prefs: ViewingPrefs) {
         }
         Segments(BarStays.entries.map { it to it.label }, prefs.barStays, { v -> change { it.copy(barStays = v) } })
     }
-    SwitchLine("Stay with me", prefs.stayWithMe, { on -> change { it.copy(stayWithMe = on) } }, detail = "In Void, 180° and 360° the picture follows as you turn over. A room never does")
+    SwitchLine("Stay with me", prefs.stayWithMe, { on -> change { it.copy(stayWithMe = on) } }, detail = "In Void, 180° and 360° the picture follows as you turn over. A theatre never does")
     Line("Show me the controls again", { app.state.openCard(CardPage.Guide) }, icon = Icons.Stick)
 }
 
@@ -229,7 +229,7 @@ private fun Storage() {
 private fun Access() {
     val app = LocalApp.current
     val chains by app.parts.settings().enabledChains.collectAsState(initial = null)
-    Txt("Where to look for your tokens. Fewer is quicker; a group on a network that is off stays closed.", Modifier.padding(14.dp), color = Look.Ash)
+    Txt("Where to look for your tokens and theatres. Fewer is quicker; a group on a network that is off stays closed.", Modifier.padding(14.dp), color = Look.Ash)
     val on = chains ?: return
     for (chain in HavenChain.entries) {
         SwitchLine(

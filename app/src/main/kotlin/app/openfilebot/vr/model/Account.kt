@@ -88,6 +88,8 @@ class Account(
     private val cleanup: SecurityCleanup,
     private val tokens: TokenReader,
     private val server: HandoffServer,
+    /** Drops the theatres kept for a wallet that is leaving. */
+    private val forgetTheatres: suspend (String) -> Unit,
     /** Asks for the headset's own lock, when it has one. */
     private val confirmOwner: ((Boolean) -> Unit) -> Unit,
 ) {
@@ -339,6 +341,7 @@ class Account(
         scope.launch {
             stopWatching()
             val report = cleanup.removeIdentity(identity.address)
+            forgetTheatres(identity.address)
             removing = false
             if (!report.overallOk) {
                 val failed = report.steps.filterNot { it.ok }.map { it.name }

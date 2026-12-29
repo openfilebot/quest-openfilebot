@@ -22,7 +22,6 @@ import app.openfilebot.vr.look.Icons
 import app.openfilebot.vr.viewing.AspectChoice
 import app.openfilebot.vr.viewing.Gesture
 import app.openfilebot.vr.viewing.Projection
-import app.openfilebot.vr.viewing.SceneKind
 import app.openfilebot.vr.viewing.Seat
 import app.openfilebot.vr.viewing.ViewingPrefs
 import app.openfilebot.vr.viewing.ViewingPrefsStore
@@ -418,15 +417,15 @@ class Commands(
             if (say) show(Readout("$zoom%", detail = "Nearer".takeIf { zoom > 100 } ?: "Further".takeIf { zoom < 100 }))
             return
         }
-        val largest = Sight.largest(sight.scene, sight.seat)
+        val largest = Sight.largest(sight.theatre, sight.seat)
         val size = (sight.sizePercent.coerceAtMost(largest) + steps * Tuning.SIZE_STEP).coerceIn(Tuning.SMALLEST_PERCENT, largest)
         session.remember { it.copy(sizePercent = size) }
         if (say) show(Readout("$size%", detail = "As big as it goes here".takeIf { size == largest }))
     }
 
-    fun chooseScene(scene: SceneKind) {
-        prefs.update { it.copy(scene = scene) }
-        session.remember { it.copy(scene = scene) }
+    fun chooseTheatre(id: String) {
+        prefs.update { it.copy(theatre = id) }
+        session.remember { it.copy(theatre = id) }
     }
 
     fun chooseSeat(seat: Seat) {

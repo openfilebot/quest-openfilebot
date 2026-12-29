@@ -22,6 +22,11 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    // The theatres are mapped straight out of the APK, so they are stored as they are.
+    androidResources {
+        noCompress += "glb"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

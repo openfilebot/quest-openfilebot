@@ -26,3 +26,12 @@ evm.rpc.base=
 evm.rpc.arbitrum=
 evm.rpc.optimism=
 evm.rpc.sepolia=
+
+# NFT indexers, asked for theatres the wallet holds (Blockscout API). Blank uses public ones.
+# Optimism has no open one: get a free key at https://dev.blockscout.com and set
+# evm.nft.optimism=https://api.blockscout.com/10?apikey=YOUR_KEY
+evm.nft.ethereum=
+evm.nft.base=
+evm.nft.arbitrum=
+evm.nft.optimism=
+evm.nft.sepolia=

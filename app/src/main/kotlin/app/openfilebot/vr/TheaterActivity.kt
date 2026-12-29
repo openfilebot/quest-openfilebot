@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import app.openfilebot.vr.handoff.HandoffServer
 import app.openfilebot.vr.model.Account
 import app.openfilebot.vr.model.Commands
+import app.openfilebot.vr.model.Theatres
 import app.openfilebot.vr.model.TokenReader
 import app.openfilebot.vr.model.VrState
 import app.openfilebot.vr.scene.FrameSystem
@@ -61,15 +62,18 @@ class TheaterActivity : AppSystemActivity() {
             scope, parts.player(), parts.host(), parts.status(), parts.stager(), parts.artwork(), parts.films(), parts.prefs(),
             parts.wallet(), parts.library(), reach,
         )
+        val theatres = Theatres(
+            scope, applicationContext, parts.wallet().address, parts.settings().enabledChains, parts.endpoints(),
+        )
         val account = Account(
             scope, applicationContext, parts.wallet(), parts.walletConfig(), parts.library(), parts.userData(), parts.cleanup(),
-            TokenReader(parts.endpoints()), HandoffServer(), ::confirmOwner,
+            TokenReader(parts.endpoints()), HandoffServer(), theatres::forget, ::confirmOwner,
         )
         val commands = Commands(
             scope, state, session, account, parts.wallet(), parts.library(), parts.userData(), parts.refresh(), parts.downloads(),
             parts.settings(), parts.prefs(),
         )
-        return App(parts, state, session, account, commands, reach)
+        return App(parts, state, session, account, commands, reach, theatres)
     }
 
     override fun registerFeatures(): List<SpatialFeature> =
@@ -83,6 +87,7 @@ class TheaterActivity : AppSystemActivity() {
         systemManager.unregisterSystem<LocomotionSystem>()
         systemManager.registerSystem(FrameSystem { theater?.frame() })
         app.reach.start()
+        app.theatres.start()
         app.session.start()
         app.commands.begin(lastCrash = CrashNote.read(this))
         passOn(intent)

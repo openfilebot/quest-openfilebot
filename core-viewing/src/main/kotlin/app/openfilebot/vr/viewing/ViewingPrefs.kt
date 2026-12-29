@@ -13,7 +13,8 @@ enum class BarStays(val label: String, val ms: Long?) {
 
 /** Choices that hold for every film, whoever is watching. */
 data class ViewingPrefs(
-    val scene: SceneKind = SceneKind.CINEMA,
+    /** A [Theatre.id], or [Theatre.VOID]. */
+    val theatre: String = Theatre.BUNDLED.first().id,
     val seat: Seat = Seat.MIDDLE,
     /** Steps of 15 cm. */
     val seatHeight: Int = 0,
@@ -21,7 +22,7 @@ data class ViewingPrefs(
     /** Shrinks the black screen to the picture. */
     val masked: Boolean = false,
     val screenLight: Int = 60,
-    val houseLight: Int = 45,
+    val houseLight: Int = 80,
 
     val continuePlayback: Boolean = true,
     val autoNext: Boolean = true,
@@ -64,7 +65,7 @@ data class ViewingPrefs(
 object ViewingPrefsCodec {
 
     fun encode(p: ViewingPrefs): String = JSONObject()
-        .put("scene", p.scene.name).put("seat", p.seat.name).put("seatHeight", p.seatHeight)
+        .put("theatre", p.theatre).put("seat", p.seat.name).put("seatHeight", p.seatHeight)
         .put("curved", p.curved).put("masked", p.masked)
         .put("screenLight", p.screenLight).put("houseLight", p.houseLight)
         .put("continue", p.continuePlayback).put("autoNext", p.autoNext)
@@ -83,7 +84,7 @@ object ViewingPrefsCodec {
         val d = ViewingPrefs()
         val o = text?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return d
         return ViewingPrefs(
-            scene = named(o, "scene", d.scene),
+            theatre = o.optString("theatre").ifEmpty { d.theatre },
             seat = named(o, "seat", d.seat),
             seatHeight = o.optInt("seatHeight", d.seatHeight).coerceIn(-3, 4),
             curved = o.optBoolean("curved", d.curved),

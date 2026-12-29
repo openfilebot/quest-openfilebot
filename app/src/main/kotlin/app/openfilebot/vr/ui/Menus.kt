@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,9 +45,9 @@ import app.openfilebot.vr.viewing.FilmFormat
 import app.openfilebot.vr.viewing.Fisheye
 import app.openfilebot.vr.viewing.FormatSource
 import app.openfilebot.vr.viewing.Projection
-import app.openfilebot.vr.viewing.SceneKind
 import app.openfilebot.vr.viewing.Seat
 import app.openfilebot.vr.viewing.Stereo
+import app.openfilebot.vr.viewing.Theatre
 import app.openfilebot.vr.viewing.ViewingPrefs
 import app.openfilebot.vr.watch.Loop
 import kotlin.math.abs
@@ -145,7 +146,7 @@ private fun PictureMenu(prefs: ViewingPrefs) {
     val sight = Sight.of(session.entry?.let { films[it.recordKey] }, prefs)
     val flat = session.format.isFlat
     if (flat) {
-        val largest = Sight.largest(sight.scene, sight.seat)
+        val largest = Sight.largest(sight.theatre, sight.seat)
         val size = sight.sizePercent.coerceAtMost(largest)
         Stepper("Size", "$size%", { commands.resize(-1, say = false) }, { commands.resize(1, say = false) }, canLess = size > 40, canMore = size < largest)
         val shapes = AspectChoice.entries
@@ -266,11 +267,24 @@ private fun SceneMenu(prefs: ViewingPrefs) {
     val commands = app.commands
     val films by app.parts.films().films.collectAsState()
     val sight = Sight.of(app.session.entry?.takeIf { app.session.isFilm }?.let { films[it.recordKey] }, prefs)
-    Line("Cinema", { commands.chooseScene(SceneKind.CINEMA) }, detail = "A dark hall, and the light of the film in it", icon = Icons.Scene, chosen = sight.scene == SceneKind.CINEMA)
-    Line("Grand", { commands.chooseScene(SceneKind.GRAND) }, detail = "Half as big again", icon = Icons.Scene, chosen = sight.scene == SceneKind.GRAND)
-    Line("Moon", { commands.chooseScene(SceneKind.MOON) }, detail = "Grey ground, black sky", icon = Icons.Moon, chosen = sight.scene == SceneKind.MOON)
-    Line("Void", { commands.chooseScene(SceneKind.VOID) }, detail = "Nothing, or your own room", icon = Icons.Eye, chosen = sight.scene == SceneKind.VOID)
-    if (sight.scene.hasRoom) {
+    val theatres by app.theatres.offered.collectAsState()
+    // A wallet may have gained one since the list was last read.
+    LaunchedEffect(Unit) { app.theatres.refresh() }
+    val inside = sight.theatre != Theatre.VOID
+    val showing = Theatre.choose(sight.theatre, theatres).id
+    for (theatre in theatres) {
+        val chosen = inside && theatre.id == showing
+        Line(
+            theatre.name, { commands.chooseTheatre(theatre.id) },
+            detail = app.theatres.notes[theatre.id] ?: theatre.network?.let { "From your wallet, on $it" } ?: "Comes with the app",
+            icon = Icons.Scene, chosen = chosen,
+        )
+    }
+    if (app.theatres.unsearched.isNotEmpty()) {
+        Note("Could not search ${app.theatres.unsearched.joinToString()}.", Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+    }
+    Line("Void", { commands.chooseTheatre(Theatre.VOID) }, detail = "Nothing, or your own room", icon = Icons.Eye, chosen = !inside)
+    if (inside) {
         Group("Your seat") {
             Segments(Seat.entries.map { it to it.label }, sight.seat, { commands.chooseSeat(it) }, Modifier.fillMaxWidth(), stretch = true)
         }

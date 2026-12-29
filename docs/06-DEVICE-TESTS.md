@@ -84,7 +84,7 @@ without depth* shows one picture and not two. The log has a `SdkByName` line, *r
 
 Hold B in each. **Pass: the picture is level for you and in the middle, every time.**
 
-Sitting up · leaning back · lying flat · lying on your side · standing. In Cinema and in Void.
+Sitting up · leaning back · lying flat · lying on your side · standing. In a theatre and in Void.
 
 ## F. Smooth and cool
 
@@ -92,8 +92,8 @@ Sitting up · leaning back · lying flat · lying on your side · standing. In C
 |---|---|---|
 | F1 | A slow sideways pan at 24, 30 and 60 fps | No stutter that repeats. The log says which rate was asked for |
 | F2 | 30 minutes at each size in the requirements, §6 | No drops that last, no drift between lips and sound. Note heat and battery |
-| F3 | Cinema, a colourful film | Its colour on ceiling, walls and seats, following it without flashing |
-| F4 | The log, after F3 | Whether *the film's colours cannot be read here* appears. If so the room only glows |
+| F3 | Each bundled theatre, a colourful film | The screen sits in the arch, its colour falls on the theatre without flashing, and the theatre's own animation loops |
+| F4 | Front, middle and back in each | You are seated on a floor, not above it or inside a chair, and Hollow Hill runs without drops |
 | F5 | 50 quick skips on a film that is streaming | No freeze, no black, right place |
 | F6 | An 8K fisheye film at 60 fps, ten minutes | No drops. This is the heaviest thing the app does |
 
@@ -116,16 +116,15 @@ one controller in your hand.
 
 ## H. Numbers to settle
 
-Write the better number next to each, then change it in `Tuning.kt`, `Pane.kt`, or `Hall` in `core-viewing`.
+Write the better number next to each, then change it in `Tuning.kt`, `Pane.kt`, or `TheatreModel` in `core-viewing`.
 
 - Is the bar too low, too near, in the way of the picture?
 - Can you read the smallest text without leaning in?
 - Does the double click come too early or too late?
 - Front, middle, back: do they feel like seats?
-- Is Cinema dark enough while playing, and light enough when paused?
+- Is a theatre dark enough while playing, and light enough when paused?
 - Does the picture move as far as your hand does?
-- Does the ceiling look like light from the film, or like a lamp that changes colour?
-- Banding on the walls?
+- Does the theatre look lit by the film, or by a lamp that changes colour?
 
 ## If something is wrong
 
@@ -138,6 +137,8 @@ Write the better number next to each, then change it in `Tuning.kt`, `Pane.kt`, 
 | A fisheye film is upside down or mirrored | u and v in `Fisheye.dome` |
 | A fisheye film looks like a 180° one, bent | The log says *no dome for a fisheye film*, and why. `FilmScreen.wrap` |
 | A surface cannot be pressed | `PadReader.over` against `PaneRig.takesPresses` |
-| Light on the wrong side of the room, or upside down | `RoomSet.textureOf`, and u and v in `Rooms.sheet` |
-| Everything is too dark or too bright by a lot | The SDK may treat colours as linear. `RoomSet.textureOf` and `paint` |
+| No theatre appears | The log says *a theatre was read but not drawn* or *would not open*. `TheatreSet.finish`, `Theatres.open` |
+| A theatre is turned or placed wrongly | `TheatreSet.place`, and the `PigeonScreenCenter` node |
+| A theatre is too dark or too bright | `TheatreSet.place`'s dimming, and `DARKEST` in `Tuning.kt` |
+| A wallet's theatre is not listed | *Settings, Access*: is its network on? The menu names a network it could not search |
 | The whole wall is locked | `haven.aol.canisterId`, and *Settings, Access*: is the token's network on? |

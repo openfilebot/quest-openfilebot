@@ -128,7 +128,6 @@ object Icons {
     }
     val Trash = drawn { line("M5 7 H19"); line("M9.5 7 V4.5 H14.5 V7"); line("M6.5 7 L7.3 19.5 H16.7 L17.5 7") }
     val Pencil = drawn { line("M5 19 L6 15 L16.5 4.5 L19.5 7.5 L9 18 Z") }
-    val Moon = drawn { line("M19.5 14 A8 8 0 1 1 10 4.5 A6.5 6.5 0 0 0 19.5 14 Z") }
     val Light = drawn {
         ring(12f, 12f, 3.5f); line("M12 3 V5"); line("M12 19 V21"); line("M3 12 H5"); line("M19 12 H21")
         line("M5.6 5.6 L7 7"); line("M17 17 L18.4 18.4"); line("M5.6 18.4 L7 17"); line("M17 7 L18.4 5.6")

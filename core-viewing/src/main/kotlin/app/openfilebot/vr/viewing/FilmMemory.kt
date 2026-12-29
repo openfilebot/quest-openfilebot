@@ -11,7 +11,7 @@ data class FilmMemory(
     val updatedAtMs: Long = 0L,
     /** Set only when the viewer chose it; a guess is made afresh each time. */
     val format: FilmFormat? = null,
-    val scene: SceneKind? = null,
+    val theatre: String? = null,
     val seat: Seat? = null,
     /** Size against the seat's own, 100 = as it comes. */
     val sizePercent: Int? = null,
@@ -52,7 +52,7 @@ object FilmMemoryCodec {
                 o.put("proj", it.projection.name).put("stereo", it.stereo.name)
                 if (it.projection == Projection.FISHEYE) o.put("lens", it.lensDegrees)
             }
-            m.scene?.let { o.put("scene", it.name) }
+            m.theatre?.let { o.put("theatre", it) }
             m.seat?.let { o.put("seat", it.name) }
             m.sizePercent?.let { o.put("size", it) }
             m.curved?.let { o.put("curved", it) }
@@ -83,7 +83,7 @@ object FilmMemoryCodec {
                 watched = o.optBoolean("seen", false),
                 updatedAtMs = o.optLong("at", 0L),
                 format = if (projection != null && stereo != null) FilmFormat(projection, stereo, lens) else null,
-                scene = named<SceneKind>(o, "scene"),
+                theatre = o.optString("theatre").ifEmpty { null },
                 seat = named<Seat>(o, "seat"),
                 sizePercent = int(o, "size"),
                 curved = if (o.has("curved")) o.optBoolean("curved") else null,

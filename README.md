@@ -27,7 +27,7 @@ Copy `local.properties.example` to `local.properties`. Every key is optional. Tw
 
 | | |
 |---|---|
-| `app/scene` | The room, the screen, the surfaces, the hands. The only code that knows the Spatial SDK |
+| `app/scene` | The theatre, the screen, the surfaces, the hands. The only code that knows the Spatial SDK |
 | `app/watch` | Watching, from pressing a picture to leaving it. The only code that touches the player |
 | `app/model`, `app/ui` | What is on show, everything that can be done, and what each surface looks like |
 | `core-viewing` | Everything that can be reasoned about without a headset: placement, format detection, gestures, light. Most tests are here |
@@ -35,11 +35,26 @@ Copy `local.properties.example` to `local.properties`. Every key is optional. Tw
 | `core-look` | Colours, type, icons, controls |
 | other `core-*` | Copied: index, unlock, cache, player, library |
 
+## Theatres
+
+You watch inside a GLB model (glTF 2.0), or in Void. Two come with the app, in
+`app/src/main/assets/theatres` (stored with Git LFS: run `git lfs pull` after cloning). Any GLB NFT your
+wallet holds is offered beside them, from the networks switched on in *Settings, Access*.
+
+A model made for this has a node named `PigeonScreenCenter` at the middle of its screen, its origin at
+the middle seat, and metres for units. Without the node, a screen is put where the bundled theatres have
+theirs. The file must be self-contained, under 256 MB, and need no extension such as Draco compression.
+
+NFTs are listed by Blockscout. Optimism's open explorer turns apps away, so set
+`evm.nft.optimism=https://api.blockscout.com/10?apikey=…` in `local.properties` to search it.
+
 ## What leaves the headset
 
 - To the Arkiv index: a request for the public list of uploads.
 - To storage providers: which pieces are fetched.
 - To public blockchain nodes: your wallet's address and the tokens it is checked for.
+- To NFT indexers (Blockscout), for each network that is on: your wallet's address.
+- To whoever hosts a theatre NFT's file (its own server, ipfs.io or arweave.net): a request for it.
 - To the unlock service: a signed request, for what you open.
 - To the WalletConnect relay: only if you use a phone's wallet.
 - On your own Wi-Fi: one page with the code on it, only while a code is on show, behind four random
