@@ -237,7 +237,8 @@ class MediaStager @Inject constructor(
     private val streamingSessions = PlaybackSessions { walletSession.address.value }
 
     private fun preparationFor(session: StreamingSession, encrypted: Boolean): StreamingPreparation =
-        if (encrypted) StreamingPreparation.FeeStream(session) else StreamingPreparation.PlainStream(session)
+        if (encrypted && session.source !is AuthenticatedSource) StreamingPreparation.FeeStream(session)
+        else StreamingPreparation.PlainStream(session)
 
     /**
      * Builds (or reuses) the [StreamingSession] for [ctx] over [source]: parses the FEE
@@ -254,7 +255,7 @@ class MediaStager @Inject constructor(
         pieceSource: PieceByteSource?,
     ): StreamingPreparation {
         val session = try {
-            if (ctx.media.isEncrypted) {
+            if (ctx.media.isEncrypted && source !is AuthenticatedSource) {
                 val key = contentKey ?: throw IllegalStateException("encrypted piece without a key")
                 val env = (source as? DeviceRawSource)?.envelope ?: dev.ic.kotlin.crypto.fee.Fee.readEnvelope(source)
                 val plaintextLength = env.plaintextLengthLong
@@ -367,6 +368,14 @@ class MediaStager @Inject constructor(
         }
         val contentKey = if (ctx.media.isEncrypted) ensureKeyStage(ctx) else null
         suspend fun verifiedPreparation(): StreamingPreparation? {
+            if (contentKey != null) {
+                havenCache.openAuthenticated(ctx.piece, contentKey)?.let { player ->
+                    val preparation = sessionPreparation(ctx, request, null, AuthenticatedSource(player), null)
+                    _states.update { it - request.recordKey }
+                    // A range is not a download. Do not stage a second copy to collect artwork.
+                    return preparation
+                }
+            }
             val opened = havenCache.openDeviceStream(ctx.piece, ctx.media.isEncrypted) ?: return null
             if (opened is DeviceOpen.Stage) return StreamingPreparation.PlayFile(stage(request))
             val source = (opened as DeviceOpen.Stream).source
