@@ -254,7 +254,7 @@ class MediaStager @Inject constructor(
         try {
             val session = if (ctx.media.isEncrypted) {
                 val key = contentKey ?: throw IllegalStateException("encrypted piece without a key")
-                val env = dev.ic.kotlin.crypto.fee.Fee.readEnvelope(source)
+                val env = (source as? DeviceRawSource)?.envelope ?: dev.ic.kotlin.crypto.fee.Fee.readEnvelope(source)
                 val plaintextLength = env.plaintextLengthLong
                 require(env.alg == dev.ic.kotlin.crypto.fee.Fee.ALG_STREAM && plaintextLength != null) {
                     "not a seekable Scheme 2 blob"
@@ -361,6 +361,13 @@ class MediaStager @Inject constructor(
             return StreamingPreparation.PlayFile(existing)
         }
         val contentKey = if (ctx.media.isEncrypted) ensureKeyStage(ctx) else null
+        // Resolve verified logical bytes before starting an FBL probe or seekable transfer.
+        havenCache.openDeviceStream(ctx.piece, ctx.media.isEncrypted)?.let { source ->
+            val preparation = sessionPreparation(ctx, request, contentKey, source, pieceSource = null)
+            _states.update { it - request.recordKey }
+            schedulePlaybackExtras(ctx, request)
+            return preparation
+        }
         // FBL first when the record is a large file: many pieces under one root
         // CID, streamed on demand through the manifest. A non-FBL record opens
         // to null here and continues down the legacy paths unchanged.
@@ -383,15 +390,20 @@ class MediaStager @Inject constructor(
             val carFile = havenCache.file(ctx.piece).getOrThrow()
             sessionPreparation(ctx, request, contentKey, CarFeeRangeSource(carFile), pieceSource = null)
         }.getOrElse {
+            if (it is CancellationException || it is java.io.InterruptedIOException || it !is Exception) throw it
             Timber.tag(TAG).i("progressive playback unavailable for %s, staging instead: %s", request.recordKey, it.message)
             return StreamingPreparation.PlayFile(stage(request))
         }
+        schedulePlaybackExtras(ctx, request)
+        return preparation
+    }
+
+    private fun schedulePlaybackExtras(ctx: StageContext, request: StageRequest) {
         // Chapters and artwork are read from a staged file; materialize in the background so
         // album expansion and cover art still arrive, just after playback has started.
         if (ctx.media.kind == MediaKind.AUDIO || ctx.media.kind == MediaKind.VIDEO) {
             scope.launch { runCatching { if (hasRoomForCopy(ctx, null)) stage(request) } }
         }
-        return preparation
     }
 
     /**
@@ -410,7 +422,15 @@ class MediaStager @Inject constructor(
         // openFblPiece, never from the entity.
         if (ctx.piece.unixFsRoot != null) return null // clear record: root-derived ref, no manifest locator
         if (!ctx.piece.pieceCid.startsWith("bafkzcib")) return null
-        return runCatching { havenCache.openFblPiece(ctx.piece) }.getOrNull()
+        return try {
+            havenCache.openFblPiece(ctx.piece)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: java.io.InterruptedIOException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** The FBL stored blob as a sequential flow, for the staged materialize path. */
@@ -445,6 +465,7 @@ class MediaStager @Inject constructor(
             runCatching { source.close() }
             throw e
         } catch (e: Exception) {
+            if (e is java.io.InterruptedIOException) throw e
             Timber.tag(TAG).i(
                 "FBL streaming unavailable for %s, falling back: %s",
                 ctx.recordKey,
@@ -469,7 +490,15 @@ class MediaStager @Inject constructor(
         request: StageRequest,
         contentKey: ByteArray?,
     ): StreamingPreparation? {
-        val piece = runCatching { havenCache.openSeekablePiece(ctx.piece) }.getOrNull() ?: return null
+        val piece = try {
+            havenCache.openSeekablePiece(ctx.piece)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: java.io.InterruptedIOException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return null
         publish(ctx.recordKey, StageState.Working(StageStep.FETCHING, totalBytes = ctx.totalBytes))
         val source = ProgressiveCarFeeRangeSource(piece)
         return try {
@@ -478,6 +507,7 @@ class MediaStager @Inject constructor(
             runCatching { source.close() }
             throw e
         } catch (e: Exception) {
+            if (e is java.io.InterruptedIOException) throw e
             Timber.tag(TAG).i(
                 "seekable streaming unavailable for %s, fetching whole piece instead: %s",
                 ctx.recordKey,

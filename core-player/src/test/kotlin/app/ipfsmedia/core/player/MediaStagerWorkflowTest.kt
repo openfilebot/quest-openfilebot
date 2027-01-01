@@ -113,6 +113,24 @@ class MediaStagerWorkflowTest {
         )
     }
 
+    @Test fun verifiedReadFailureNeverStartsLegacyTransfer() {
+        stager.approveSignature(item.id)
+        fakeCache.rawFailure = java.io.IOException("invalid device CAR")
+        assertThrows(java.io.IOException::class.java) {
+            runBlocking { stager.prepareStreaming(StageRequest(item.id)) }
+        }
+        assertEquals(0, fakeCache.fetchCalls)
+    }
+
+    @Test fun cancelledSeekNeverStartsAWholeFileTransfer() {
+        stager.approveSignature(item.id)
+        fakeCache.seekFailure = kotlinx.coroutines.CancellationException("superseded")
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            runBlocking { stager.prepareStreaming(StageRequest(item.id)) }
+        }
+        assertEquals(0, fakeCache.fetchCalls)
+    }
+
     @AfterEach
     fun tearDown() {
         scope.cancel()
@@ -529,6 +547,18 @@ class MediaStagerWorkflowTest {
         var fetchCalls = 0
         var availabilityProbes = 0
         var failNextFetch: Throwable? = null
+        var rawFailure: Exception? = null
+        var seekFailure: Exception? = null
+
+        override suspend fun openPlaybackRaw(piece: PieceRef): cloud.filecoin.foc.cache.RawContentReader? {
+            rawFailure?.let { throw it }
+            return null
+        }
+
+        override suspend fun openSeekablePiece(ref: PieceRef): PieceByteSource? {
+            seekFailure?.let { throw it }
+            return null
+        }
 
         override suspend fun openFblPiece(manifestRef: PieceRef): PieceByteSource? {
             val blob = fblBlobs[manifestRef.pieceCid] ?: return null
