@@ -5,7 +5,7 @@ import dev.ic.kotlin.crypto.fee.FeeRangeSource
 import haven.mobile.core.cache.PieceByteSource
 import haven.mobile.core.cache.VerifiedCompletionSource
 import java.io.Closeable
-import java.util.concurrent.atomic.AtomicInteger
+import java.io.IOException
 
 /**
  * Shared per-piece playback state kept alive across ExoPlayer's seek-driven
@@ -33,7 +33,7 @@ class StreamingSession(
     onVerifiedComplete: (() -> Unit)? = null,
 ) : Closeable {
 
-    private val borrowers = AtomicInteger(0)
+    private var borrowers = 0
     private val completionSubscription: AutoCloseable? =
         if (pieceSource is VerifiedCompletionSource && onVerifiedComplete != null) {
             pieceSource.onVerifiedComplete(onVerifiedComplete)
@@ -47,24 +47,37 @@ class StreamingSession(
     val isClosed: Boolean get() = closed
 
     /** Number of DataSources currently borrowing this session (diagnostics/tests). */
-    val borrowerCount: Int get() = borrowers.get()
+    val borrowerCount: Int get() = synchronized(this) { borrowers }
 
+    @Synchronized
     fun acquire() {
-        check(!closed) { "StreamingSession for $pieceCid is closed" }
-        borrowers.incrementAndGet()
+        if (closed) throw IOException("Playback session has ended")
+        borrowers++
     }
 
     fun release() {
-        borrowers.decrementAndGet()
+        val last = synchronized(this) {
+            check(borrowers > 0) { "Unbalanced playback release" }
+            --borrowers == 0 && closed
+        }
+        if (last) dispose()
     }
 
     override fun close() {
-        synchronized(this) {
+        val idle = synchronized(this) {
             if (closed) return
             closed = true
+            borrowers == 0
         }
         runCatching { completionSubscription?.close() }
-        (source as? Closeable)?.close()
-        cek?.fill(0)
+        if (idle) dispose()
+    }
+
+    private fun dispose() {
+        try {
+            (source as? Closeable)?.close()
+        } finally {
+            cek?.fill(0)
+        }
     }
 }

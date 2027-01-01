@@ -45,7 +45,19 @@ internal class FeeAwareDataSource(
     private var uri: Uri? = null
     private var session: StreamingSession? = null
 
+    private var started = false
+
     override fun open(dataSpec: DataSpec): Long {
+        check(inner == null)
+        try {
+            return openDelegate(dataSpec)
+        } catch (failure: Throwable) {
+            runCatching { close() }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
+    }
+
+    private fun openDelegate(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         uri = dataSpec.uri
         val request = QueueItems.requestOf(dataSpec.uri)
@@ -98,6 +110,7 @@ internal class FeeAwareDataSource(
         }
         inner = delegate
         val length = delegate.open(delegateSpec)
+        started = true
         transferStarted(dataSpec)
         return length
     }
@@ -116,9 +129,16 @@ internal class FeeAwareDataSource(
             inner?.close()
         } finally {
             inner = null
-            session?.release()
+            val borrowed = session
             session = null
-            transferEnded()
+            try {
+                borrowed?.release()
+            } finally {
+                if (started) {
+                    started = false
+                    transferEnded()
+                }
+            }
         }
     }
 }

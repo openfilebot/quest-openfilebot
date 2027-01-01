@@ -104,6 +104,47 @@ class FeeDataSourceTest {
         wrong.close()
     }
 
+    @Test
+    fun `invalid seeks never wrap and end reads are clipped`() {
+        val ds = dataSourceFor(writeCar(buildBlob(), splitAt = 777, withDagPb = false))
+        assertThrows(IOException::class.java) { ds.begin(Long.MAX_VALUE, 1) }
+        assertThrows(IOException::class.java) { ds.begin(-1, 1) }
+        assertEquals(1L, ds.begin(9999, Long.MAX_VALUE))
+        val last = ByteArray(1)
+        assertEquals(1, ds.read(last, 0, 1))
+        assertEquals(plaintext.last(), last.first())
+        ds.close()
+    }
+
+    @Test
+    fun `tampered final tag releases no failed chunk bytes`() {
+        val blob = buildBlob()
+        blob[blob.lastIndex] = (blob.last().toInt() xor 1).toByte()
+        val ds = dataSourceFor(writeCar(blob, splitAt = 777, withDagPb = false))
+        ds.begin(9000, 16)
+        val target = ByteArray(16) { 42 }
+        assertThrows(IOException::class.java) { ds.read(target, 0, target.size) }
+        assertArrayEquals(ByteArray(16) { 42 }, target)
+        ds.close()
+    }
+
+    @Test
+    fun `retirement preserves outstanding readers and clears the key on final release`() {
+        val source = CarFeeRangeSource(writeCar(buildBlob(), splitAt = 777, withDagPb = false))
+        val key = cek.copyOf()
+        val session = StreamingSession("track", "piece", source, Fee.readEnvelope(source), key, 10000)
+        session.acquire()
+        session.acquire()
+        session.close()
+        assertThrows(IOException::class.java) { session.acquire() }
+        session.release()
+        assertArrayEquals(cek, key)
+        assertEquals(1, source.readAt(0, 1).size)
+        session.release()
+        session.close()
+        assertArrayEquals(ByteArray(32), key)
+    }
+
     private fun dataSourceFor(file: File) = FeeDataSource(
         source = CarFeeRangeSource(file),
         key = kek.copyOf(),
