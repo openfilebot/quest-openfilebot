@@ -113,6 +113,31 @@ class MediaStagerWorkflowTest {
         )
     }
 
+    @Test fun stagedPlaybackReadsExactVerifiedRangesAndClosesTheReader() = runBlocking {
+        val chunk = 256 * 1024
+        val payload = ByteArray(chunk + 13) { (it % 197).toByte() }
+        val reader = mockk<cloud.filecoin.foc.cache.RawContentReader> {
+            every { length } returns payload.size.toLong()
+            coEvery { readAt(0L, chunk) } returns payload.copyOfRange(0, chunk)
+            coEvery { readAt(chunk.toLong(), 13) } returns payload.copyOfRange(chunk, payload.size)
+            every { close() } returns Unit
+        }
+        fakeCache.rawReader = reader
+        stager.approveSignature(item.id)
+        val output = stager.stage(StageRequest(item.id))
+        assertArrayEquals(ByteArray(payload.size) { (payload[it].toInt() xor 0x5A).toByte() }, output.readBytes())
+        assertEquals(0, fakeCache.fetchCalls)
+        io.mockk.verify(exactly = 1) { reader.close() }
+    }
+
+    @Test fun corruptDeviceStageDoesNotFetchOrWriteAReplacement() = runBlocking {
+        fakeCache.rawFailure = java.io.IOException("invalid cached CAR")
+        stager.approveSignature(item.id)
+        assertThrows(StagingException::class.java) { runBlocking { stager.stage(StageRequest(item.id)) } }
+        assertEquals(0, fakeCache.fetchCalls)
+        assertFalse(fakeUnlocked.exists(item.pieceRef!!.pieceCid))
+    }
+
     @Test fun verifiedReadFailureNeverStartsLegacyTransfer() {
         stager.approveSignature(item.id)
         fakeCache.rawFailure = java.io.IOException("invalid device CAR")
@@ -548,11 +573,12 @@ class MediaStagerWorkflowTest {
         var availabilityProbes = 0
         var failNextFetch: Throwable? = null
         var rawFailure: Exception? = null
+        var rawReader: cloud.filecoin.foc.cache.RawContentReader? = null
         var seekFailure: Exception? = null
 
         override suspend fun openPlaybackRaw(piece: PieceRef): cloud.filecoin.foc.cache.RawContentReader? {
             rawFailure?.let { throw it }
-            return null
+            return rawReader
         }
 
         override suspend fun openSeekablePiece(ref: PieceRef): PieceByteSource? {
