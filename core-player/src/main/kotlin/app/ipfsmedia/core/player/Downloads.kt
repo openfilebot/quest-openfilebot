@@ -14,6 +14,10 @@ import haven.mobile.core.cache.mirror.MediaRepository
 import haven.mobile.core.domain.MediaKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,6 +89,7 @@ class Downloads @Inject constructor(
     private val jobs = HashMap<String, Job>()
     private val pending = ArrayDeque<String>()
     private val permits = Semaphore(MAX_CONCURRENT)
+    private val removing = mutableSetOf<String>()
     private val approveFlags = HashMap<String, Boolean>()
 
     /**
@@ -94,35 +99,43 @@ class Downloads @Inject constructor(
      */
     fun download(recordKey: String, approveSignature: Boolean = false) {
         synchronized(jobs) {
-            if (jobs[recordKey]?.isActive == true || recordKey in pending) return
-            pending.addLast(recordKey); approveFlags[recordKey] = approveSignature
+            if (recordKey in jobs || recordKey in pending || recordKey in removing) return
+            pending.addLast(recordKey)
+            approveFlags[recordKey] = approveSignature
+            _states.update { it + (recordKey to DownloadState.Queued) }
         }
-        _states.update { it + (recordKey to DownloadState.Queued) }
         pump()
     }
 
     fun downloadAll(recordKeys: Collection<String>) { recordKeys.forEach { download(it) } }
 
-    /** Prepare All: enqueue every key (bounded concurrency, resumable, auto-retry). */
     fun prepareAll(recordKeys: Collection<String>) = downloadAll(recordKeys)
 
     fun pause(recordKey: String) {
-        synchronized(jobs) { pending.remove(recordKey); jobs.remove(recordKey) }?.cancel()
-        _states.update { it + (recordKey to DownloadState.Paused) }
+        val active = synchronized(jobs) {
+            if (!pending.remove(recordKey) && recordKey !in jobs) return
+            val job = jobs.remove(recordKey)
+            _states.update { it + (recordKey to DownloadState.Paused) }
+            job
+        }
+        active?.cancel()
+        pump()
     }
 
     fun resume(recordKey: String) {
-        _states.update { it - recordKey }
-        download(recordKey, approveFlags[recordKey] ?: false)
+        val approved = synchronized(jobs) {
+            if (_states.value[recordKey] != DownloadState.Paused) return
+            approveFlags[recordKey] ?: false
+        }
+        download(recordKey, approved)
     }
 
-    /** Move [recordKey] to the front of the queue (playback priority, gap 10). */
+    /** Play may reorder an explicit request, never create one or undo Pause. */
     fun prioritize(recordKey: String) {
         synchronized(jobs) {
-            if (pending.remove(recordKey)) pending.addFirst(recordKey)
-            else if (jobs[recordKey]?.isActive != true) { pending.addFirst(recordKey) }
+            if (!pending.remove(recordKey)) return
+            pending.addFirst(recordKey)
         }
-        if (_states.value[recordKey] == null) _states.update { it + (recordKey to DownloadState.Queued) }
         pump()
     }
 
@@ -130,33 +143,66 @@ class Downloads @Inject constructor(
 
     private fun pump() {
         while (true) {
-            val next = synchronized(jobs) {
-                if (jobs.values.count { it.isActive } >= MAX_CONCURRENT) return
-                if (pending.isEmpty()) return
-                pending.removeFirst()
+            // Reserve a slot before dispatch: even an immediate dispatcher must see its owner.
+            val (key, job) = synchronized(jobs) {
+                if (jobs.size >= MAX_CONCURRENT || pending.isEmpty()) return
+                val key = pending.removeFirst()
+                val approve = approveFlags[key] ?: false
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    permits.withPermit { runWithRetry(key, approve) }
+                }
+                jobs[key] = job
+                key to job
             }
-            val approve = synchronized(jobs) { approveFlags[next] ?: false }
-            synchronized(jobs) { jobs[next] = scope.launch { permits.withPermit { runWithRetry(next, approve) } } }
+            job.invokeOnCompletion {
+                val released = synchronized(jobs) {
+                    if (jobs[key] !== job) return@synchronized false
+                    jobs.remove(key)
+                    approveFlags.remove(key)
+                    if (job.isCancelled) _states.update { it - key }
+                    true
+                }
+                if (released) pump()
+            }
+            job.start()
+        }
+    }
+
+    private suspend fun publish(key: String, state: DownloadState?) {
+        val context = currentCoroutineContext()
+        synchronized(jobs) {
+            context.ensureActive()
+            if (jobs[key] !== context.job) throw CancellationException("Download superseded")
+            _states.update { if (state == null) it - key else it + (key to state) }
         }
     }
 
     private suspend fun runWithRetry(recordKey: String, approveSignature: Boolean) {
         var attempt = 0
         while (true) {
-            run(recordKey, approveSignature)
-            val state = _states.value[recordKey]
-            if (state !is DownloadState.Failed || attempt >= MAX_RETRIES) break
-            attempt++; _states.update { it + (recordKey to DownloadState.Queued) }
+            val failure = run(recordKey, approveSignature) ?: return
+            if (failure.code != "NETWORK_ERROR" || attempt >= MAX_RETRIES) {
+                publish(recordKey, DownloadState.Failed(failure.userMessage))
+                return
+            }
+            attempt++
+            publish(recordKey, DownloadState.Queued)
             delay(RETRY_DELAY_MS * attempt)
         }
-        synchronized(jobs) { jobs.remove(recordKey) }
-        pump()
     }
 
     /** Removes [recordKey]'s content from the device. What is playing keeps its staged file until it ends. */
     fun remove(recordKey: String) {
+        val active = synchronized(jobs) {
+            if (!removing.add(recordKey)) return
+            pending.remove(recordKey)
+            approveFlags.remove(recordKey)
+            jobs.remove(recordKey)
+        }
+        active?.cancel()
+        pump()
         scope.launch {
-            synchronized(jobs) { jobs.remove(recordKey) }?.cancel()
+            active?.join()
             // First, so that a file which is playing, and stays for now, may be cleared later.
             runCatching { userData.setKept(recordKey, false) }
             val pieceCid = library.mediaItem(recordKey)?.pieceRef?.pieceCid
@@ -169,8 +215,24 @@ class Downloads @Inject constructor(
             }
             stager.forget(recordKey)
             mediaRepository.noteResidencyChanged(recordKey)
-            _states.update { it - recordKey }
+        }.invokeOnCompletion {
+            synchronized(jobs) {
+                _states.update { it - recordKey }
+                removing.remove(recordKey)
+            }
         }
+    }
+
+    private fun stopDownloads() {
+        val active = synchronized(jobs) {
+            val current = jobs.values.toList()
+            jobs.clear()
+            pending.clear()
+            approveFlags.clear()
+            _states.value = emptyMap()
+            current
+        }
+        active.forEach { it.cancel() }
     }
 
     /**
@@ -179,10 +241,7 @@ class Downloads @Inject constructor(
      * cuts the music. Every item goes back to "not downloaded", which is then the truth.
      */
     suspend fun clearAll(walletAddress: String) {
-        synchronized(jobs) {
-            jobs.values.forEach { it.cancel() }
-            jobs.clear(); pending.clear()
-        }
+        stopDownloads()
         val held = library.state.value.items.filter { it.offline != OfflineState.NOT_DOWNLOADED }
         runCatching { userData.forgetKept() }
         havenCache.clearFor(walletAddress)
@@ -190,7 +249,6 @@ class Downloads @Inject constructor(
         plaintextSpool.clearUnpinned()
         stager.forgetAll()
         held.forEach { mediaRepository.noteResidencyChanged(it.id) }
-        _states.value = emptyMap()
     }
 
     /**
@@ -198,10 +256,7 @@ class Downloads @Inject constructor(
      * unlocked copies at once while keeping raw cached downloads in [HavenCache] intact.
      */
     suspend fun unlockedModeChanged(walletAddress: String, enabled: Boolean) {
-        synchronized(jobs) {
-            jobs.values.forEach { it.cancel() }
-            jobs.clear(); pending.clear()
-        }
+        stopDownloads()
         val held = library.state.value.items.filter { it.offline != OfflineState.NOT_DOWNLOADED }
         if (!enabled) {
             runCatching { unlockedStore.clearFor(walletAddress) }
@@ -209,7 +264,6 @@ class Downloads @Inject constructor(
         }
         stager.forgetAll()
         held.forEach { mediaRepository.noteResidencyChanged(it.id) }
-        _states.value = emptyMap()
     }
 
     /** Drops cached pieces that have outlived the cache's keep-for setting. */
@@ -240,8 +294,8 @@ class Downloads @Inject constructor(
         _states.update { states -> if (states[recordKey] is DownloadState.Running) states else states - recordKey }
     }
 
-    private suspend fun run(recordKey: String, approveSignature: Boolean) {
-        _states.update { it + (recordKey to DownloadState.Running) }
+    private suspend fun run(recordKey: String, approveSignature: Boolean): StagingException? {
+        publish(recordKey, DownloadState.Running)
         try {
             val item = library.state.value.item(recordKey)
                 ?: throw StagingException(recordKey, StagingException.RECORD_GONE)
@@ -261,8 +315,16 @@ class Downloads @Inject constructor(
             // signature or canister call never forces a second download.
             val alreadyUnlocked = havenCache.storesUnlocked() && unlockedStore.exists(piece.pieceCid)
             if (!alreadyUnlocked && !havenCache.exists(piece.pieceCid)) {
-                havenCache.fetch(piece).getOrElse { throw it.toStagingException(recordKey, "NETWORK_ERROR") }
+                havenCache.fetch(piece).getOrElse {
+                    if (it is CancellationException) throw it
+                    throw it.toStagingException(recordKey, "NETWORK_ERROR")
+                }
+                currentCoroutineContext().ensureActive()
                 mediaRepository.noteResidencyChanged(recordKey)
+                // A successful multipart fetch may stop early when the cache cannot retain a leaf.
+                if (!havenCache.exists(piece.pieceCid)) {
+                    throw StagingException(recordKey, "CACHE_WRITE_FAILED", "The full download was not saved.")
+                }
             }
 
             // Stage 2 of Download: Materialize unlocked copy (when "keep unlocked" is on) or
@@ -282,21 +344,19 @@ class Downloads @Inject constructor(
                     }
                 }
             }
-            _states.update { it - recordKey }
+            publish(recordKey, null)
             room.tidySoon()
+            return null
         } catch (e: CancellationException) {
-            _states.update { it - recordKey }
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             val failure = e.toStagingException(recordKey)
             // The stager keeps its own note of this; the download's is the one that is shown.
             stager.clearFailure(recordKey)
-            val state = if (failure.code == StagingException.SIGNATURE_REQUIRED) {
-                DownloadState.NeedsSignature
-            } else {
-                DownloadState.Failed(failure.userMessage)
-            }
-            _states.update { it + (recordKey to state) }
+            if (failure.code != StagingException.SIGNATURE_REQUIRED) return failure
+            publish(recordKey, DownloadState.NeedsSignature)
+            return null
         }
     }
 
