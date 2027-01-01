@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import timber.log.Timber
 
 /**
@@ -89,6 +90,21 @@ class TheaterActivity : AppSystemActivity() {
         app.reach.start()
         app.theatres.start()
         app.session.start()
+        if (android.os.Build.VERSION.SDK_INT >= 37) {
+            val cache = Parts.of(this).playbackCache()
+            scope.launch {
+                kotlinx.coroutines.flow.combine(
+                    cache.needsLanPermission,
+                    androidx.compose.runtime.snapshotFlow { app.session.open },
+                ) { needsLan, open -> needsLan && open }.collect { needed ->
+                    if (!needed) return@collect
+                    val history = getSharedPreferences("playback-permissions", 0)
+                    if (history.getBoolean("lan-requested", false)) return@collect
+                    history.edit().putBoolean("lan-requested", true).apply()
+                    requestPermissions(arrayOf(android.Manifest.permission.ACCESS_LOCAL_NETWORK), 7317)
+                }
+            }
+        }
         app.commands.begin(lastCrash = CrashNote.read(this))
         passOn(intent)
     }
@@ -131,6 +147,11 @@ class TheaterActivity : AppSystemActivity() {
         app.session.carryOn(TAKEN_OFF)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7317) Parts.of(this).playbackCache().refreshLanPermission()
+    }
+
     override fun onVRPause() {
         super.onVRPause()
         app.session.interrupt(IN_THE_BACKGROUND)
@@ -138,6 +159,7 @@ class TheaterActivity : AppSystemActivity() {
 
     override fun onVRReady() {
         super.onVRReady()
+        Parts.of(this).playbackCache().refreshLanPermission()
         app.session.carryOn(IN_THE_BACKGROUND)
     }
 

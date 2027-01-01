@@ -29,6 +29,7 @@ import haven.mobile.core.wallet.WalletSession
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface Parts {
+    fun playbackCache(): haven.mobile.core.cache.HavenCacheImpl
     fun wallet(): WalletSession
     fun walletConfig(): WalletConfig
     fun library(): LibraryRepository

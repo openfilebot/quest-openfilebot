@@ -13,8 +13,7 @@ android {
     defaultConfig {
         applicationId = "app.openfilebot.vr"
         minSdk = 34
-        // Horizon OS is Android 14, and the store asks immersive apps for exactly this.
-        targetSdk = 34
+        targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
 
