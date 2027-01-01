@@ -27,11 +27,16 @@ data class Caption(val text: String, val kind: Kind) {
 /** Turns the library into what the wall shows. No state, no Android: just rules. */
 object Library {
 
+    data class WallResults(val items: List<LibraryItem>, val matchesInAll: Int)
+
+    fun wall(state: LibraryState, channel: Channel, sort: SortBy, query: String, seenBlock: Long): List<LibraryItem> =
+        wallResults(state, channel, sort, query, seenBlock).items
+
     /**
      * What goes on the wall. A locked upload is shown, but after everything that opens, so the first
      * screenful is always something to watch.
      */
-    fun wall(state: LibraryState, channel: Channel, sort: SortBy, query: String, seenBlock: Long): List<LibraryItem> {
+    fun wallResults(state: LibraryState, channel: Channel, sort: SortBy, query: String, seenBlock: Long): WallResults {
         val from = if (query.isBlank()) state.items else found(state, query)
         val here = when (channel) {
             Channel.All -> from
@@ -52,7 +57,7 @@ object Library {
             }
         }
         val (open, locked) = sorted.partition { it.access.canOpen }
-        return open + locked
+        return WallResults(open + locked, from.size)
     }
 
     private fun found(state: LibraryState, query: String): List<LibraryItem> {

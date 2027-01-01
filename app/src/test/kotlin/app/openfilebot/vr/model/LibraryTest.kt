@@ -66,6 +66,17 @@ private fun libraryOf(vararg media: MediaItem, member: Boolean = false, kept: Se
 class LibraryTest {
 
     @Test
+    fun `a search can expand from an empty channel without changing the query`() {
+        val state = libraryOf(upload("a", "North light"), upload("b", "North ridge"), upload("c", "East"))
+        fun results(channel: Channel) = Library.wallResults(state, channel, SortBy.NAME, "north", 0)
+        val kept = results(Channel.Kept)
+        assertTrue(kept.items.isEmpty())
+        assertEquals(2, kept.matchesInAll)
+        assertEquals(setOf("a", "b"), results(Channel.All).items.map { it.id }.toSet())
+        assertEquals(0, Library.wallResults(state, Channel.Music, SortBy.NEWEST, "missing", 0).matchesInAll)
+    }
+
+    @Test
     fun `what opens comes before what does not`() {
         val state = libraryOf(upload("locked", gated = true, block = 9_000), upload("open", block = 1))
         assertEquals(listOf("open", "locked"), Library.wall(state, Channel.All, SortBy.NEWEST, "", 0).map { it.id })

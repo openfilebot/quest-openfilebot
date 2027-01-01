@@ -74,9 +74,10 @@ fun WallPane() {
     val online by app.reach.online.collectAsState()
     val seen = app.commands.seenBlock
 
-    val items = remember(library, state.channel, state.sort, state.query, seen) {
-        Library.wall(library, state.channel, state.sort, state.query, seen)
+    val results = remember(library, state.channel, state.sort, state.query, seen) {
+        Library.wallResults(library, state.channel, state.sort, state.query, seen)
     }
+    val items = results.items
     val shelves = remember(items, state.grouping) { Library.shelves(items, state.grouping) }
     var pointed by remember { mutableStateOf<String?>(null) }
 
@@ -89,14 +90,26 @@ fun WallPane() {
             ) {
                 Entry(
                     value = state.query,
-                    onChange = { state.query = it },
+                    onChange = {
+                        state.query = it
+                        app.wall.requestScrollToItem(0)
+                    },
                     hint = "Search",
                     modifier = Modifier.weight(1f),
                     icon = Icons.Search,
                     action = ImeAction.Search,
                 )
                 Segments(Grouping.entries.map { it to it.label }, state.grouping, { state.grouping = it })
-                SortButton(state.sort) { state.sort = it }
+                // Search ranks hits independently of the browsing sort.
+                if (state.query.isBlank()) {
+                    SortButton(state.sort) {
+                        state.sort = it
+                        app.wall.requestScrollToItem(0)
+                    }
+                } else if (library.ready) {
+                    val count = items.size
+                    Txt(if (count == 1) "1 match" else "$count matches", style = Type.Label, color = Look.Ash)
+                }
             }
             when {
                 !online -> Banner("No network. What is kept here still plays.", Icons.Offline, "Show it") { state.channel = Channel.Kept }
@@ -105,7 +118,7 @@ fun WallPane() {
                 else -> Unit
             }
             if (items.isEmpty()) {
-                Empty(library, state.channel, state.query, looking = !library.ready || refresh.running)
+                Empty(library, state.channel, state.query, results.matchesInAll, looking = !library.ready || refresh.running)
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
@@ -255,14 +268,23 @@ internal fun Banner(text: String, icon: ImageVector, action: String, onAction: (
 }
 
 @Composable
-private fun Empty(library: LibraryState, channel: Channel, query: String, looking: Boolean) {
+private fun Empty(library: LibraryState, channel: Channel, query: String, matchesInAll: Int, looking: Boolean) {
     val app = LocalApp.current
     val fill = Modifier.fillMaxSize()
     when {
+        looking && library.items.isEmpty() -> Waiting("Loading the library", fill)
+        query.isNotBlank() && channel != Channel.All && matchesInAll > 0 -> Quiet(
+            Icons.Search, "No matches in this channel", fill,
+            if (matchesInAll == 1) "One title matches in All." else "$matchesInAll titles match in All.",
+            "Show in All",
+        ) {
+            app.state.channel = Channel.All
+            app.wall.requestScrollToItem(0)
+        }
         query.isNotBlank() -> Quiet(Icons.Search, "Nothing called “$query”", fill, "Search looks at names, uploaders, groups and songs.", "Clear") {
             app.state.query = ""
+            app.wall.requestScrollToItem(0)
         }
-        looking && library.items.isEmpty() -> Waiting("Looking at what there is", fill)
         channel == Channel.Kept -> Quiet(
             Icons.Keep, "Nothing is kept here yet", fill,
             "Hold a picture and choose Keep on headset. It then plays with no network at all.",
