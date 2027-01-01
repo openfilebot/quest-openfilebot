@@ -147,6 +147,40 @@ class MediaStagerWorkflowTest {
         assertEquals(0, fakeCache.fetchCalls)
     }
 
+    @Test fun newlyInstalledPieceOpensVerifiedStreamWithoutLegacyFile() = runBlocking {
+        val film = item.copy(kind = MediaKind.VIDEO)
+        every { libraryRepository.mediaItem(item.id) } returns film
+        fakeCache.keepUnlocked = false
+        val payload = ByteArray(5000) { (it % 131).toByte() }
+        val blob = buildFeeStreamBlob(testKey, ByteArray(32) { 3 }, payload, 4096)
+        val reader = mockk<cloud.filecoin.foc.cache.RawContentReader> {
+            every { length } returns blob.size.toLong()
+            coEvery { readAt(any(), any()) } answers {
+                val start = firstArg<Long>().toInt()
+                blob.copyOfRange(start, start + secondArg<Int>())
+            }
+            every { close() } returns Unit
+        }
+        fakeCache.readerAfterFetch = reader
+        stager.approveSignature(item.id)
+        val result = stager.prepareStreaming(StageRequest(item.id)) as MediaStager.StreamingPreparation.FeeStream
+        assertEquals(payload.size.toLong(), result.session.lengthBytes)
+        assertEquals(1, fakeCache.fetchCalls)
+        assertEquals(0, fakeCache.legacyFiles)
+        stager.forget(item.id)
+        io.mockk.verify(exactly = 1) { reader.close() }
+    }
+
+    @Test fun failedPostFetchVerificationStopsBeforeLegacyAccess() {
+        fakeCache.failureAfterFetch = java.io.IOException("unverified installed CAR")
+        stager.approveSignature(item.id)
+        assertThrows(java.io.IOException::class.java) {
+            runBlocking { stager.prepareStreaming(StageRequest(item.id)) }
+        }
+        assertEquals(1, fakeCache.fetchCalls)
+        assertEquals(0, fakeCache.legacyFiles)
+    }
+
     @Test fun cancelledSeekNeverStartsAWholeFileTransfer() {
         stager.approveSignature(item.id)
         fakeCache.seekFailure = kotlinx.coroutines.CancellationException("superseded")
@@ -570,6 +604,9 @@ class MediaStagerWorkflowTest {
     ) : HavenCache {
         private val stored = LinkedHashMap<String, ByteArray>()
         var fetchCalls = 0
+        var legacyFiles = 0
+        var readerAfterFetch: cloud.filecoin.foc.cache.RawContentReader? = null
+        var failureAfterFetch: Exception? = null
         var availabilityProbes = 0
         var failNextFetch: Throwable? = null
         var rawFailure: Exception? = null
@@ -577,6 +614,10 @@ class MediaStagerWorkflowTest {
         var seekFailure: Exception? = null
 
         override suspend fun openPlaybackRaw(piece: PieceRef): cloud.filecoin.foc.cache.RawContentReader? {
+            if (fetchCalls > 0) {
+                failureAfterFetch?.let { throw it }
+                readerAfterFetch?.let { return it }
+            }
             rawFailure?.let { throw it }
             return rawReader
         }
@@ -611,8 +652,10 @@ class MediaStagerWorkflowTest {
             emit(bytes)
         }
 
-        override suspend fun file(ref: PieceRef, transform: PieceTransform?): Result<File> =
-            Result.failure(UnsupportedOperationException("MediaStager should use fetch + stream, not file(transform)"))
+        override suspend fun file(ref: PieceRef, transform: PieceTransform?): Result<File> {
+            legacyFiles++
+            return Result.failure(UnsupportedOperationException("Unexpected legacy file access"))
+        }
 
         override suspend fun storesUnlocked(): Boolean = keepUnlocked
 

@@ -366,13 +366,16 @@ class MediaStager @Inject constructor(
             return StreamingPreparation.PlayFile(existing)
         }
         val contentKey = if (ctx.media.isEncrypted) ensureKeyStage(ctx) else null
-        // Resolve verified logical bytes before starting an FBL probe or seekable transfer.
-        havenCache.openDeviceStream(ctx.piece, ctx.media.isEncrypted)?.let { source ->
+        suspend fun verifiedPreparation(): StreamingPreparation? {
+            val opened = havenCache.openDeviceStream(ctx.piece, ctx.media.isEncrypted) ?: return null
+            if (opened is DeviceOpen.Stage) return StreamingPreparation.PlayFile(stage(request))
+            val source = (opened as DeviceOpen.Stream).source
             val preparation = sessionPreparation(ctx, request, contentKey, source, pieceSource = null)
             _states.update { it - request.recordKey }
             schedulePlaybackExtras(ctx, request)
             return preparation
         }
+        verifiedPreparation()?.let { return it }
         // FBL first when the record is a large file: many pieces under one root
         // CID, streamed on demand through the manifest. A non-FBL record opens
         // to null here and continues down the legacy paths unchanged.
@@ -391,6 +394,9 @@ class MediaStager @Inject constructor(
             }
         }
         ensurePieceCachedStage(ctx)
+        // The fetch (or a concurrent download) may have installed a verifiable CAR.
+        // Keep this outside the legacy catch: verification errors must stop this open.
+        verifiedPreparation()?.let { return it }
         val preparation = runCatching {
             val carFile = havenCache.file(ctx.piece).getOrThrow()
             sessionPreparation(ctx, request, contentKey, CarFeeRangeSource(carFile), pieceSource = null)
