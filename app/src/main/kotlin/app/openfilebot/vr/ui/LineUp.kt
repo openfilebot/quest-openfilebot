@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,8 +40,19 @@ import app.openfilebot.vr.look.Pressable
 import app.openfilebot.vr.look.Slab
 import app.openfilebot.vr.look.Txt
 import app.openfilebot.vr.look.Type
+import app.openfilebot.vr.look.WordButton
 import app.openfilebot.vr.model.clock
 import app.openfilebot.vr.viewing.FilmMemory
+import kotlinx.coroutines.launch
+
+private const val filmColumns = 4
+
+/** Start at the current film's row, or allow two preceding tracks for context. */
+internal fun lineUpAnchor(index: Int, film: Boolean): Int = when {
+    index < 0 -> 0
+    film -> index - index % filmColumns
+    else -> (index - 2).coerceAtLeast(0)
+}
 
 /**
  * What this came from, in front of the film while it goes on playing, so another can be picked
@@ -48,25 +62,37 @@ import app.openfilebot.vr.viewing.FilmMemory
 fun LineUpPane() {
     val app = LocalApp.current
     val session = app.session
+    val current = session.index
+    val line = session.line
+    val film = session.isFilm
+    val scope = rememberCoroutineScope()
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = lineUpAnchor(current, true))
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = lineUpAnchor(current, false))
     Slab(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Txt(if (session.isFilm) "Line-up" else session.entry?.albumTitle.orEmpty(), Modifier.weight(1f), style = Type.Heading, maxLines = 1)
+                if (line.size > 1 && current in line.indices) {
+                    WordButton("On now  ${current + 1} / ${line.size}", {
+                        scope.launch {
+                            val anchor = lineUpAnchor(current, film)
+                            if (film) grid.animateScrollToItem(anchor) else list.animateScrollToItem(anchor)
+                        }
+                    })
+                }
                 IconButton(Icons.Close, "Close", { app.commands.openLineUp() })
             }
-            if (session.isFilm) Films(session.line, session.index) else Songs(session.line, session.index)
+            if (film) Films(line, current, grid) else Songs(line, current, list)
         }
     }
 }
 
 @Composable
-private fun Films(line: List<PlayableEntry>, current: Int) {
+private fun Films(line: List<PlayableEntry>, current: Int, grid: LazyGridState) {
     val app = LocalApp.current
     val films by app.parts.films().films.collectAsState()
-    // Opens on the row you are in, not at the top.
-    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (current - current % 4).coerceAtLeast(0))
     LazyVerticalGrid(
-        GridCells.Fixed(4),
+        GridCells.Fixed(filmColumns),
         Modifier.fillMaxSize(),
         state = grid,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
@@ -104,9 +130,8 @@ private fun Next(entry: PlayableEntry, memory: FilmMemory?, here: Boolean, onPre
 }
 
 @Composable
-private fun Songs(line: List<PlayableEntry>, current: Int) {
+private fun Songs(line: List<PlayableEntry>, current: Int, list: LazyListState) {
     val app = LocalApp.current
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 2).coerceAtLeast(0))
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
         itemsIndexed(line, key = { at, entry -> "$at/${entry.id}" }) { at, entry ->
             Line(
