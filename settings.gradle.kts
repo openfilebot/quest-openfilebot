@@ -15,12 +15,10 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
-        // foc-cache is published here by CI from its own repository (see .github/workflows).
-        mavenLocal()
         google()
         mavenCentral()
         // Reown (WalletConnect) pulls a few transitive artifacts from JitPack.
-        maven(url = "https://jitpack.io")
+        maven(url = "https://jitpack.io") { content { excludeModule("io.github.haven-hvn", "foc-cache") } }
     }
 }
 

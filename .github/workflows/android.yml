@@ -30,14 +30,6 @@ jobs:
         with:
           lfs: true
 
-      # foc-cache 0.11.0 is not on Maven Central yet, so it is published to mavenLocal from its own
-      # repository first, exactly as googlebook-openfilebot does.
-      - name: Checkout foc-local-first-android (foc-cache)
-        uses: actions/checkout@v4
-        with:
-          repository: openfilebot/foc-local-first-android
-          path: _deps/foc-local-first-android
-
       # JDK 21: org.web3j:crypto:4.14.0 ships Java-21 bytecode (class v65); unit tests
       # load it during JUnit discovery, which fails on a Java-17 test JVM.
       - name: Set up JDK 21
@@ -101,15 +93,6 @@ jobs:
 
       - name: Build vetkeys native library
         run: bash tools/build-vetkeys-android.sh
-
-      - name: Test and publish foc-cache to mavenLocal
-        working-directory: _deps/foc-local-first-android
-        run: |
-          chmod +x gradlew
-          echo "sdk.dir=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" > local.properties
-          echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> gradle.properties
-          ./gradlew :foc-cache:testDebugUnitTest :foc-cache:publishToMavenLocal --no-daemon --console=plain
-          ls -R ~/.m2/repository/io/github/haven-hvn/foc-cache
 
       # The parts with no headset in them first, and on their own: they are quick, and a mistake there
       # is a mistake in the logic, not in how an SDK was called.

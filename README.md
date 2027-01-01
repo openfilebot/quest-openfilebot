@@ -12,9 +12,9 @@ headset and send it unlock tokens.
 
 ## Building
 
-CI builds it: push, and read `.github/workflows/android.yml`. To build elsewhere you need JDK 17, Android
-platform 37.2, NDK 29, Rust with `aarch64-linux-android`, and `foc-cache` 0.11.1 in `mavenLocal`
-(published from `openfilebot/foc-local-first-android`).
+CI builds it on push (see `.github/workflows/android.yml`). To build and run the tests elsewhere,
+use JDK 21, Android platform 37.2, NDK 29 and Rust with `aarch64-linux-android`.
+Gradle resolves `io.github.haven-hvn:foc-cache:0.12.0` from Maven Central. No local publish is needed.
 
 Copy `local.properties.example` to `local.properties`. Every key is optional. Two matter:
 
