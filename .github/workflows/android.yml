@@ -168,3 +168,57 @@ jobs:
           name: openfilebot-vr-release
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: ignore
+
+  # Full release runs (tag pushes only): the APKs built by the `build` job above are
+  # published as GitHub Release assets, mirroring openfilebot/googlebook-openfilebot.
+  # The signed release APK exists only when a release keystore is configured, so
+  # that download is best-effort. Needs `contents: write` for the `gh` CLI.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      # `gh` needs a git checkout to resolve the repository.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: openfilebot-vr-debug
+          path: apks
+
+      - name: Download the signed release APK (if built)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: openfilebot-vr-release
+          path: apks
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -la apks
+          {
+            echo "APKs built by GitHub Actions."
+            echo
+            echo "APKs:"
+            for APK in apks/*.apk; do
+              echo "- \`$(basename "$APK")\` sha256 \`$(sha256sum "$APK" | cut -d' ' -f1)\`"
+            done
+            if [ ! -f apks/app-release.apk ]; then
+              echo
+              echo "No signed release APK: no release keystore is configured for this repository, so only the debug APK is attached."
+            fi
+          } > release-notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" apks/*.apk --clobber
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md apks/*.apk
+          fi
